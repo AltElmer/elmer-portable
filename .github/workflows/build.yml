@@ -23,6 +23,7 @@ jobs:
   build:
     name: build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.best-effort == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -32,10 +33,11 @@ jobs:
             os: ubuntu-22.04
           - target: linux-arm64
             os: ubuntu-22.04-arm
+          # macOS is best effort: a failing macOS job never holds back the Windows and Linux archives.  No Intel
+          # macOS build (the hosted Intel image takes over an hour and is the last of its kind).
           - target: macos-arm64
             os: macos-15
-          - target: macos-x86_64
-            os: macos-15-intel
+            best-effort: true
           # Serial on Windows: Microsoft MPI is a separate runtime a user would have to install; the Linux and macOS
           # archives bundle Open MPI, which is an ordinary shared library.
           - target: windows-x86_64
@@ -364,6 +366,7 @@ jobs:
     name: verify ${{ matrix.target }} on ${{ matrix.os }}
     needs: build
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.best-effort == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -376,8 +379,7 @@ jobs:
             os: ubuntu-22.04-arm
           - target: macos-arm64
             os: macos-15
-          - target: macos-x86_64
-            os: macos-15-intel
+            best-effort: true
           - target: windows-x86_64
             os: windows-2022
           - target: windows-x86_64
@@ -448,6 +450,16 @@ jobs:
           [ "$(tr -d '[:space:]' < TEST.PASSED)" = "1" ] || { tail -n 40 solver.log; exit 1; }
           echo "ok: solved on QEMU's baseline x86-64 CPU"
 
+      # publish takes an archive only with a marker from every verify job of its target
+      - name: mark as verified
+        shell: bash
+        run: |
+          mkdir -p marker && echo ok > "marker/${{ matrix.target }}--${{ matrix.os }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.target }}--${{ matrix.os }}
+          path: marker/*
+
       - name: bring the package manager's libraries back (macos)
         if: always() && runner.os == 'macOS'
         run: |
@@ -467,8 +479,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: elmerfem-*
           path: dist
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: verified-*
+          path: verified
+          merge-multiple: true
+      # an archive goes out only if every verify job of its target passed (macOS is best effort and may be missing)
+      - name: keep the verified archives
+        run: |
+          set -euo pipefail
+          ls verified
+          declare -A runners=( [linux-x86_64]="ubuntu-22.04 ubuntu-24.04" [linux-arm64]="ubuntu-22.04-arm"
+                               [macos-arm64]="macos-15" [windows-x86_64]="windows-2022 windows-11-arm" )
+          for a in dist/*.tar.gz; do
+            t=$(basename "$a" .tar.gz | sed -E 's/^elmerfem-[0-9.]+-//')
+            ok=1
+            for r in ${runners[$t]:-none}; do [ -f "verified/$t--$r" ] || ok=0; done
+            if [ "$ok" = 1 ]; then echo "publishing $a"; else echo "::warning::not publishing $a (not verified)"; rm -f "$a"; fi
+          done
+          for must in linux-x86_64 linux-arm64 windows-x86_64; do
+            ls dist/*-"$must".tar.gz >/dev/null 2>&1 || { echo "::error::no verified $must archive"; exit 1; }
+          done
       - name: create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -485,7 +519,7 @@ jobs:
             echo "ComponentResistance test on a clean runner before this release was made (macOS with Homebrew hidden)."
             echo
             echo "- Linux x86_64 and arm64: glibc 2.35 or newer (Ubuntu 22.04+), Open MPI included"
-            echo "- macOS arm64 and x86_64: Open MPI included"
+            echo "- macOS arm64 (when its best-effort build passed): Open MPI included"
             echo "- Windows x86_64: serial (no MPI); also runs on Windows on ARM under emulation"
             echo
             echo "Not included: ElmerGUI, ElmerPost, ElmerIce. License: GPL-2.0-or-later / LGPL-2.1 (LICENSES_GPL.txt in each archive)."

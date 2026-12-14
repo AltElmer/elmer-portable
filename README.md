@@ -12,8 +12,7 @@ Every [release](../../releases) has one archive per platform and a `SHA256SUMS` 
 |---|---|
 | `elmerfem-<version>-linux-x86_64.tar.gz` | Linux x86-64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, RHEL 9 or later) |
 | `elmerfem-<version>-linux-arm64.tar.gz` | Linux arm64, same glibc floor |
-| `elmerfem-<version>-macos-arm64.tar.gz` | macOS on Apple silicon |
-| `elmerfem-<version>-macos-x86_64.tar.gz` | macOS on Intel |
+| `elmerfem-<version>-macos-arm64.tar.gz` | macOS on Apple silicon (best effort: published only when its build and check passed) |
 | `elmerfem-<version>-windows-x86_64.tar.gz` | Windows 10/11 x64; Windows on ARM through x64 emulation |
 
 Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolver case.sif` and `bin/ElmerGrid`. Each folder carries a `BUILD-INFO.txt` naming the upstream commit and the build run.
@@ -38,7 +37,7 @@ The build fails, and nothing is published, if any of these fails:
 1. **Library resolution:** every executable, solver module and bundled library has to resolve to a file inside the archive or to the operating system itself. On Linux, no library may come from the build runner.
 2. **Clean-machine solve:** the published archive is unpacked on fresh runners and solves Elmer's own `ComponentResistance` test (ElmerGrid mesh, StatCurrentSolve). It has to write `TEST.PASSED`. The runners are:
    - Ubuntu 22.04 and 24.04, x86-64 and arm64;
-   - macOS arm64 and Intel, with Homebrew's packages moved out of reach;
+   - macOS arm64, with Homebrew's packages moved out of reach (best effort: a failure there holds back only the macOS archive);
    - Windows x64, and Windows on ARM.
 3. **Baseline CPU:** the same solve again on the baseline x86-64 CPU under QEMU.
 
