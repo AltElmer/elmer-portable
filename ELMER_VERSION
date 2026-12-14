@@ -1,0 +1,5 @@
+# The upstream Elmer FEM release this repository packages, unmodified.
+# Source: https://github.com/ElmerCSC/elmerfem
+ELMER_TAG=release-26.2.1
+ELMER_VERSION=26.2.1
+ELMER_COMMIT=a19504ac53ec222e3355e182b08f2ff280c2203a

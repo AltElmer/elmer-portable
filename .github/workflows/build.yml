@@ -1,0 +1,494 @@
+name: Portable Elmer
+
+# Self-contained archives of the Elmer FEM solver (ElmerSolver, ElmerGrid and the solver modules) built from an
+# unmodified upstream release of https://github.com/ElmerCSC/elmerfem, pinned in ELMER_VERSION by tag and commit.
+#
+# Each archive carries every shared library it needs beyond the operating system, is relocatable, and is proven on
+# a clean machine before anything is published: unpacked on a fresh runner (on macOS with Homebrew's packages moved
+# out of reach) it has to solve one of Elmer's own tests.  Out of scope: ElmerGUI, ElmerPost and ElmerIce.
+#
+# Push a tag  v<elmer-version>-<n>  (v26.2.1-1) to publish a GitHub Release; any other run builds and verifies only.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04 (glibc 2.35): the archive runs on that and anything newer
+          - target: linux-x86_64
+            os: ubuntu-22.04
+          - target: linux-arm64
+            os: ubuntu-22.04-arm
+          - target: macos-arm64
+            os: macos-15
+          - target: macos-x86_64
+            os: macos-15-intel
+          # Serial on Windows: Microsoft MPI is a separate runtime a user would have to install; the Linux and macOS
+          # archives bundle Open MPI, which is an ordinary shared library.
+          - target: windows-x86_64
+            os: windows-2022
+            mingw: true
+    # every step works in src/, the upstream checkout; this repository is in self/
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: self
+
+      - name: pinned upstream release
+        id: pin
+        shell: bash
+        working-directory: .
+        run: |
+          grep '^ELMER_' self/ELMER_VERSION | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ElmerCSC/elmerfem
+          ref: ${{ steps.pin.outputs.ELMER_COMMIT }}
+          path: src
+          submodules: recursive
+
+      - name: the commit is the upstream release tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          tagged=$(git ls-remote https://github.com/ElmerCSC/elmerfem "refs/tags/${{ steps.pin.outputs.ELMER_TAG }}^{}" | cut -f1)
+          head=$(git rev-parse HEAD)
+          echo "tag ${{ steps.pin.outputs.ELMER_TAG }} -> $tagged, checked out $head"
+          [ "$tagged" = "${{ steps.pin.outputs.ELMER_COMMIT }}" ] && [ "$head" = "$tagged" ] \
+            || { echo "::error::ELMER_VERSION does not match the upstream tag"; exit 1; }
+
+      - name: dependencies (linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gfortran g++ cmake ninja-build patchelf file \
+            libopenmpi-dev openmpi-bin \
+            libopenblas-dev liblapack-dev \
+            libsuitesparse-dev libmumps-dev libparmetis-dev \
+            libarpack2-dev libparpack2-dev \
+            libnetcdf-dev libnetcdff-dev
+          cmake --version | head -1; gfortran --version | head -1
+
+      # GNU for all three languages: AppleClang has no OpenMP, and mixing its runtime with gfortran's is asking for
+      # trouble later.
+      - name: dependencies (macos)
+        if: runner.os == 'macOS'
+        run: |
+          set -e
+          brew install gcc cmake ninja open-mpi openblas suite-sparse arpack netcdf
+          gccbin=$(ls $(brew --prefix)/bin/gcc-1* 2>/dev/null | sort -V | tail -1)
+          gxxbin=$(ls $(brew --prefix)/bin/g++-1* 2>/dev/null | sort -V | tail -1)
+          fcbin=$(ls $(brew --prefix)/bin/gfortran-1* 2>/dev/null | sort -V | tail -1)
+          for v in gccbin gxxbin fcbin; do
+            eval "val=\$$v"
+            [ -n "$val" ] || { echo "::error::could not find $v under $(brew --prefix)/bin"; exit 1; }
+          done
+          echo "CC=$gccbin"  >> "$GITHUB_ENV"
+          echo "CXX=$gxxbin" >> "$GITHUB_ENV"
+          echo "FC=$fcbin"   >> "$GITHUB_ENV"
+          echo "using $gccbin, $gxxbin, $fcbin"
+
+      - name: dependencies (windows)
+        if: matrix.mingw
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-gcc-fortran
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openblas
+            mingw-w64-ucrt-x86_64-suitesparse
+
+      # No -march/-mcpu anywhere: the compilers' default targets (x86-64 baseline, armv8-a, Apple's arm64), so the
+      # binaries run on any CPU of the architecture.  OpenBLAS picks CPU-specific kernels at run time.
+      - name: configure and build (windows)
+        if: matrix.mingw
+        shell: msys2 {0}
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install" \
+            -DWITH_MPI=OFF \
+            -DWITH_OpenMP=ON \
+            -DWITH_LUA=ON \
+            -DWITH_ELMERGUI=OFF \
+            -DWITH_ELMERPOST=OFF \
+            -DWITH_ElmerIce=OFF \
+            -DBYPASS_CPACK=ON \
+            -DBLA_VENDOR=OpenBLAS \
+            -DCMAKE_C_FLAGS="-Wno-error=incompatible-pointer-types"
+          cmake --build build
+          cmake --install build
+
+      # DLLs have dependencies of their own: repeat until nothing new appears
+      - name: bundle the runtime (windows)
+        if: matrix.mingw
+        shell: msys2 {0}
+        run: |
+          set -e
+          d="install/bin"
+          pass=0
+          while : ; do
+            pass=$((pass+1))
+            before=$(find "$d" -maxdepth 1 -name '*.dll' | wc -l)
+            for bin in "$d"/*.exe "$d"/*.dll install/share/elmersolver/lib/*.dll; do
+              [ -f "$bin" ] || continue
+              objdump -p "$bin" | awk '/DLL Name:/ {print $3}' | while read -r dll; do
+                [ -f "/ucrt64/bin/$dll" ] || continue
+                cp -n "/ucrt64/bin/$dll" "$d/" 2>/dev/null || true
+              done
+            done
+            after=$(find "$d" -maxdepth 1 -name '*.dll' | wc -l)
+            echo "pass $pass: $before -> $after DLLs"
+            [ "$after" -gt "$before" ] || break
+            [ "$pass" -lt 8 ] || break
+          done
+
+      - name: configure and build (linux, macos)
+        if: '!matrix.mingw'
+        shell: bash
+        run: |
+          set -e
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install" \
+            -DWITH_MPI=ON \
+            -DWITH_OpenMP=ON \
+            -DWITH_LUA=ON \
+            -DWITH_ELMERGUI=OFF \
+            -DWITH_ELMERPOST=OFF \
+            -DWITH_ElmerIce=OFF \
+            -DBYPASS_CPACK=ON \
+            -DCMAKE_C_FLAGS="-Wno-error=incompatible-pointer-types" \
+            -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib:$ORIGIN/../lib/elmersolver'
+          cmake --build build
+          cmake --install build
+
+      # Everything beyond glibc, the dynamic loader and kernel/driver-bound libraries goes into lib/bundled, and every
+      # binary looks beside itself and there.  Copying glibc would make an archive that breaks on another kernel.
+      - name: bundle the shared libraries (linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          libdir="install/lib/bundled"
+          mkdir -p "$libdir"
+          skip='^(linux-vdso|ld-linux|libc|libm|libdl|libpthread|librt|libresolv|libutil|libmvec)\.'
+          pass=0
+          while : ; do
+            pass=$((pass+1))
+            before=$(ls "$libdir" | wc -l)
+            while read -r bin; do
+              ldd "$bin" 2>/dev/null | awk '/=>/ {print $1, $3}' | while read -r name path; do
+                [ -f "$path" ] || continue
+                echo "$name" | grep -Eq "$skip" && continue
+                cp -n "$path" "$libdir/" 2>/dev/null || true
+              done
+            done < <(find install -type f \( -perm -u+x -o -name '*.so*' \) -exec file {} + | grep -i 'ELF' | cut -d: -f1)
+            after=$(ls "$libdir" | wc -l)
+            echo "pass $pass: $before -> $after libraries"
+            [ "$after" -gt "$before" ] || break
+            [ "$pass" -lt 8 ] || break
+          done
+          find install -type f -perm -u+x -exec file {} + | grep -i 'ELF' | cut -d: -f1 \
+            | while read -r bin; do
+                patchelf --set-rpath '$ORIGIN/../lib/bundled:$ORIGIN/../lib:$ORIGIN/../lib/elmersolver:$ORIGIN' "$bin" || true
+              done
+          find install -name '*.so*' -type f \
+            | while read -r so; do
+                patchelf --set-rpath '$ORIGIN:$ORIGIN/bundled:$ORIGIN/..:$ORIGIN/../../lib/bundled:$ORIGIN/../../../lib/bundled' "$so" || true
+              done
+          echo "bundled $(ls "$libdir" | wc -l) libraries"
+
+      # Homebrew's libraries may name their own dependencies through @rpath (arm64 libstdc++ and libgfortran load
+      # @rpath/libgcc_s.1.1.dylib): such names are looked up in Homebrew's library folders and bundled too.
+      - name: bundle the shared libraries (macos)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          libdir="install/lib/bundled"
+          mkdir -p "$libdir"
+          brewlibs="$(brew --prefix gcc)/lib/gcc/current $(brew --prefix)/lib"
+          for d in "$(brew --prefix)"/opt/*/lib; do brewlibs="$brewlibs $d"; done
+          resolve_rpath() {
+            local name="$1" d
+            for d in $brewlibs; do
+              [ -f "$d/$name" ] && { echo "$d/$name"; return; }
+            done
+          }
+          pass=0
+          while : ; do
+            pass=$((pass+1))
+            before=$(ls "$libdir" | wc -l)
+            while read -r bin; do
+              otool -L "$bin" 2>/dev/null | tail -n +2 | awk '{print $1}' | while read -r dep; do
+                case "$dep" in
+                  /usr/lib/*|/System/*) continue ;;
+                  @rpath/*|@loader_path/*|@executable_path/*)
+                    name=$(basename "$dep")
+                    [ -n "$(find install -name "$name" -print -quit)" ] && continue
+                    dep=$(resolve_rpath "$name")
+                    [ -n "$dep" ] || continue ;;
+                esac
+                [ -f "$dep" ] || continue
+                cp -n "$dep" "$libdir/" 2>/dev/null || true
+                chmod u+w "$libdir/$(basename "$dep")" 2>/dev/null || true
+              done
+            done < <(find install -type f \( -perm -u+x -o -name '*.dylib' \))
+            after=$(ls "$libdir" | wc -l)
+            echo "pass $pass: $before -> $after libraries"
+            [ "$after" -gt "$before" ] || break
+            [ "$pass" -lt 8 ] || break
+          done
+          retarget() {
+            local f="$1" rp="$2"
+            otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | while read -r dep; do
+              case "$dep" in
+                /usr/lib/*|/System/*|@*) continue ;;
+              esac
+              install_name_tool -change "$dep" "@rpath/$(basename "$dep")" "$f" 2>/dev/null || true
+            done
+            install_name_tool -add_rpath "$rp" "$f" 2>/dev/null || true
+          }
+          find install -type f -perm -u+x -exec sh -c 'file "$1" | grep -qi "Mach-O.*executable"' _ {} \; -print \
+            | while read -r bin; do retarget "$bin" "@executable_path/../lib/bundled"; done
+          find install \( -name '*.dylib' -o -name '*.so' \) -type f \
+            | while read -r so; do
+                retarget "$so" "@loader_path"
+                install_name_tool -add_rpath "@loader_path/../../../lib/bundled" "$so" 2>/dev/null || true
+                install_name_tool -add_rpath "@loader_path/../bundled" "$so" 2>/dev/null || true
+              done
+          # install_name_tool invalidates the signatures; arm64 refuses to run unsigned code
+          find install -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) \
+            -exec sh -c 'file "$1" | grep -q "Mach-O"' _ {} \; -print \
+            | while read -r f; do codesign --force --sign - "$f" 2>/dev/null || true; done
+          echo "bundled $(ls "$libdir" | wc -l) libraries"
+
+      - name: nothing may be left unresolved
+        shell: bash
+        run: |
+          set -uo pipefail
+          missing=0
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            for bin in install/bin/*.exe install/bin/*.dll install/share/elmersolver/lib/*.dll; do
+              [ -f "$bin" ] || continue
+              for dll in $(objdump -p "$bin" 2>/dev/null | awk '/DLL Name:/ {print $3}'); do
+                [ -f "install/bin/$dll" ] && continue
+                [ -f "$(dirname "$bin")/$dll" ] && continue
+                case "$dll" in api-ms-win-*|ext-ms-*) continue ;; esac
+                [ -f "/c/Windows/System32/$dll" ] && continue
+                echo "::error::$bin needs $dll, which is neither bundled nor part of Windows"; missing=1
+              done
+            done
+          elif [ "${{ runner.os }}" = "Linux" ]; then
+            while read -r bin; do
+              out=$(ldd "$bin" 2>/dev/null | grep 'not found' || true)
+              [ -z "$out" ] || { echo "::error::$bin has unresolved libraries:"; echo "$out"; missing=1; }
+              # resolved, but from the runner instead of the archive
+              out=$(ldd "$bin" 2>/dev/null | awk '/=>/ {print $1, $3}' \
+                    | grep -Ev '^(linux-vdso|ld-linux|libc|libm|libdl|libpthread|librt|libresolv|libutil|libmvec)\.' \
+                    | grep -v "$PWD/install/" || true)
+              [ -z "$out" ] || { echo "::error::$bin loads libraries from the runner:"; echo "$out"; missing=1; }
+            done < <(find install -type f \( -perm -u+x -o -name '*.so*' \) -exec file {} + | grep -i 'ELF' | cut -d: -f1)
+          else
+            while read -r bin; do
+              self=$(otool -D "$bin" 2>/dev/null | tail -n +2)
+              while read -r dep; do
+                [ -n "$dep" ] && [ "$dep" != "$self" ] || continue
+                case "$dep" in
+                  /usr/lib/*|/System/*) continue ;;
+                  @*)
+                    name=$(basename "$dep")
+                    [ -n "$(find install -name "$name" -print -quit)" ] && continue
+                    echo "::error::$bin needs $dep, which the archive does not carry"; missing=1 ;;
+                  *)
+                    echo "::error::$bin still points outside the archive: $dep"; missing=1 ;;
+                esac
+              done < <(otool -L "$bin" 2>/dev/null | tail -n +2 | awk '{print $1}')
+            done < <(find install -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) \
+                       -exec sh -c 'file "$1" | grep -q "Mach-O"' _ {} \; -print)
+          fi
+          [ "$missing" -eq 0 ] || exit 1
+          echo "ok: every binary resolves inside the archive"
+
+      - name: package
+        shell: bash
+        run: |
+          set -e
+          name="elmerfem-${{ steps.pin.outputs.ELMER_VERSION }}-${{ matrix.target }}"
+          mkdir -p dist
+          cp -r install "dist/$name"
+          cp license_texts/LICENSES_GPL.txt "dist/$name/" 2>/dev/null || true
+          cat > "dist/$name/BUILD-INFO.txt" <<EOF
+          Elmer FEM ${{ steps.pin.outputs.ELMER_VERSION }}, portable build for ${{ matrix.target }}
+          Source: https://github.com/ElmerCSC/elmerfem, tag ${{ steps.pin.outputs.ELMER_TAG }}, commit ${{ steps.pin.outputs.ELMER_COMMIT }} (unmodified)
+          Built by: https://github.com/${GITHUB_REPOSITORY}, commit ${GITHUB_SHA}, run ${GITHUB_RUN_ID}, runner ${{ matrix.os }}
+          Included: ElmerSolver, ElmerGrid, the solver modules and every shared library beyond the operating system
+          Not included: ElmerGUI, ElmerPost, ElmerIce
+          EOF
+          tar czf "dist/$name.tar.gz" -C dist "$name"
+          ls -l dist/*.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elmerfem-${{ matrix.target }}
+          path: src/dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  # The archive that will be published, on a fresh runner, solving one of Elmer's own tests (StatCurrentSolve, a
+  # Fortran module loaded at run time).  On macOS Homebrew's packages are moved away first: the hosted images carry
+  # Homebrew's gcc, whose libraries dyld would otherwise find by their build-machine paths.
+  verify:
+    name: verify ${{ matrix.target }} on ${{ matrix.os }}
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x86_64
+            os: ubuntu-22.04
+          - target: linux-x86_64
+            os: ubuntu-24.04
+          - target: linux-arm64
+            os: ubuntu-22.04-arm
+          - target: macos-arm64
+            os: macos-15
+          - target: macos-x86_64
+            os: macos-15-intel
+          - target: windows-x86_64
+            os: windows-2022
+          - target: windows-x86_64
+            os: windows-11-arm        # Windows on ARM runs the x64 build under emulation
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: self
+      - name: pinned upstream release
+        id: pin
+        shell: bash
+        run: grep '^ELMER_' self/ELMER_VERSION >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: ElmerCSC/elmerfem
+          ref: ${{ steps.pin.outputs.ELMER_COMMIT }}
+          path: src
+          sparse-checkout: fem/tests/ComponentResistance
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: elmerfem-${{ matrix.target }}
+          path: dl
+
+      - name: hide the package manager's libraries (macos)
+        if: runner.os == 'macOS'
+        run: |
+          prefix=$(brew --prefix)
+          for d in Cellar opt lib; do
+            [ -e "$prefix/$d" ] && sudo mv "$prefix/$d" "$prefix/$d.hidden-for-verify"
+          done
+          true
+
+      - name: solve an Elmer test with the unpacked archive
+        shell: bash
+        run: |
+          set -e
+          tar xzf dl/*.tar.gz
+          d="$PWD/$(basename dl/*.tar.gz .tar.gz)"
+          cat "$d/BUILD-INFO.txt"
+          es=$(find "$d/bin" \( -name ElmerSolver -o -name ElmerSolver.exe -o -name ElmerSolver_mpi \) -type f | sort | head -1)
+          eg=$(find "$d/bin" \( -name ElmerGrid -o -name ElmerGrid.exe \) -type f | head -1)
+          cp -r src/fem/tests/ComponentResistance case
+          cd case
+          export ELMER_HOME="$d" OMP_NUM_THREADS=1
+          if command -v cygpath >/dev/null; then export ELMER_HOME=$(cygpath -w "$d"); fi
+          "$eg" 1 2 blocks.grd > grid.log 2>&1 || { cat grid.log; echo "::error::ElmerGrid failed"; exit 1; }
+          "$es" case.sif > solver.log 2>&1 || { tail -n 60 solver.log; echo "::error::ElmerSolver failed"; exit 1; }
+          grep -m1 -i 'version' solver.log || true
+          tail -n 8 solver.log
+          [ "$(tr -d '[:space:]' < TEST.PASSED 2>/dev/null)" = "1" ] \
+            || { echo "::error::ComponentResistance did not pass (TEST.PASSED: $(cat TEST.PASSED 2>/dev/null))"; exit 1; }
+          echo "ok: $(basename "$es") solved ComponentResistance on ${{ matrix.os }}"
+
+      # Any x86-64 CPU, not only the runner's: the same solve under QEMU emulating the baseline x86-64 (no SSE3,
+      # no AVX).  A binary or library built for a newer CPU stops here with an illegal instruction.
+      - name: solve on a baseline x86-64 CPU (QEMU)
+        if: matrix.target == 'linux-x86_64' && matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          set -e
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user
+          d="$PWD/$(basename dl/*.tar.gz .tar.gz)"
+          rm -rf case-qemu && cp -r src/fem/tests/ComponentResistance case-qemu && cd case-qemu
+          export ELMER_HOME="$d" OMP_NUM_THREADS=1
+          qemu-x86_64 -cpu qemu64 "$d/bin/ElmerGrid" 1 2 blocks.grd > grid.log 2>&1
+          qemu-x86_64 -cpu qemu64 "$d/bin/ElmerSolver" case.sif > solver.log 2>&1 || { tail -n 40 solver.log; exit 1; }
+          [ "$(tr -d '[:space:]' < TEST.PASSED)" = "1" ] || { tail -n 40 solver.log; exit 1; }
+          echo "ok: solved on QEMU's baseline x86-64 CPU"
+
+      - name: bring the package manager's libraries back (macos)
+        if: always() && runner.os == 'macOS'
+        run: |
+          for prefix in /opt/homebrew /usr/local; do
+            for d in Cellar opt lib; do
+              [ -e "$prefix/$d.hidden-for-verify" ] && sudo mv "$prefix/$d.hidden-for-verify" "$prefix/$d"
+            done
+          done
+          true
+
+  publish:
+    name: GitHub Release
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          . ./ELMER_VERSION
+          cd dist && sha256sum *.tar.gz | tee SHA256SUMS && cd ..
+          {
+            echo "Elmer FEM ${ELMER_VERSION}: portable, self-contained builds of the unmodified upstream release"
+            echo "(https://github.com/ElmerCSC/elmerfem, tag ${ELMER_TAG}, commit ${ELMER_COMMIT})."
+            echo
+            echo "ElmerSolver, ElmerGrid and the solver modules with every shared library they need beyond the operating system."
+            echo "Unpack anywhere and run bin/ElmerSolver; set ELMER_HOME to the unpacked folder. Each archive solved Elmer's"
+            echo "ComponentResistance test on a clean runner before this release was made (macOS with Homebrew hidden)."
+            echo
+            echo "- Linux x86_64 and arm64: glibc 2.35 or newer (Ubuntu 22.04+), Open MPI included"
+            echo "- macOS arm64 and x86_64: Open MPI included"
+            echo "- Windows x86_64: serial (no MPI); also runs on Windows on ARM under emulation"
+            echo
+            echo "Not included: ElmerGUI, ElmerPost, ElmerIce. License: GPL-2.0-or-later / LGPL-2.1 (LICENSES_GPL.txt in each archive)."
+          } > notes.md
+          gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}" \
+            --title "Elmer FEM ${ELMER_VERSION} portable (${GITHUB_REF_NAME})" --notes-file notes.md
