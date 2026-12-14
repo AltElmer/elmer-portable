@@ -476,7 +476,9 @@ jobs:
   publish:
     name: GitHub Release
     needs: verify
-    if: startsWith(github.ref, 'refs/tags/v')
+    # runs even when a verify job failed or never got a runner (macOS capacity): the step "keep the verified
+    # archives" publishes only archives whose every verify job passed, and requires Linux and Windows
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
