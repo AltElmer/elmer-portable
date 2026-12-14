@@ -20,7 +20,7 @@ Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolv
 ## What is in an archive
 
 - ElmerSolver and ElmerGrid, the solver modules and MATC.
-- The Linux and macOS archives include Open MPI, so `ElmerSolver_mpi` works with the bundled libraries. The Windows build is serial, because Microsoft MPI is a separate system runtime.
+- The Linux and Windows builds are serial. Open MPI loads its plugins and help files from fixed system paths, so it cannot be bundled relocatably on Linux, and Microsoft MPI is a separate system runtime on Windows. The macOS archive includes Open MPI.
 - Not included: ElmerGUI, ElmerPost and ElmerIce.
 
 ## Hardware and vendor neutral

@@ -29,17 +29,21 @@ jobs:
       matrix:
         include:
           # Ubuntu 22.04 (glibc 2.35): the archive runs on that and anything newer
+          # Serial (no MPI): Open MPI loads its run-time plugins and help files from fixed system paths, so a bundled
+          # Open MPI aborts in MPI_Init on a machine without it (seen on clean Ubuntu 22.04 and 24.04 runners).
           - target: linux-x86_64
             os: ubuntu-22.04
+            mpi: 'OFF'
           - target: linux-arm64
             os: ubuntu-22.04-arm
+            mpi: 'OFF'
           # macOS is best effort: a failing macOS job never holds back the Windows and Linux archives.  No Intel
           # macOS build (the hosted Intel image takes over an hour and is the last of its kind).
           - target: macos-arm64
             os: macos-15
             best-effort: true
-          # Serial on Windows: Microsoft MPI is a separate runtime a user would have to install; the Linux and macOS
-          # archives bundle Open MPI, which is an ordinary shared library.
+          # Serial on Windows: Microsoft MPI is a separate runtime a user would have to install.  Only the macOS archive
+          # bundles Open MPI (it passes the clean-machine solve there).
           - target: windows-x86_64
             os: windows-2022
             mingw: true
@@ -82,10 +86,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gfortran g++ cmake ninja-build patchelf file \
-            libopenmpi-dev openmpi-bin \
             libopenblas-dev liblapack-dev \
-            libsuitesparse-dev libmumps-dev libparmetis-dev \
-            libarpack2-dev libparpack2-dev \
+            libsuitesparse-dev \
+            libarpack2-dev \
             libnetcdf-dev libnetcdff-dev
           cmake --version | head -1; gfortran --version | head -1
 
@@ -174,7 +177,7 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PWD/install" \
-            -DWITH_MPI=ON \
+            -DWITH_MPI=${{ matrix.mpi || 'ON' }} \
             -DWITH_OpenMP=ON \
             -DWITH_LUA=ON \
             -DWITH_ELMERGUI=OFF \
@@ -518,7 +521,7 @@ jobs:
             echo "Unpack anywhere and run bin/ElmerSolver; set ELMER_HOME to the unpacked folder. Each archive solved Elmer's"
             echo "ComponentResistance test on a clean runner before this release was made (macOS with Homebrew hidden)."
             echo
-            echo "- Linux x86_64 and arm64: glibc 2.35 or newer (Ubuntu 22.04+), Open MPI included"
+            echo "- Linux x86_64 and arm64: glibc 2.35 or newer (Ubuntu 22.04+), serial"
             echo "- macOS arm64 (when its best-effort build passed): Open MPI included"
             echo "- Windows x86_64: serial (no MPI); also runs on Windows on ARM under emulation"
             echo
