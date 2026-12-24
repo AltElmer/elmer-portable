@@ -12,7 +12,7 @@ Every [release](../../releases) has one archive per platform and a `SHA256SUMS` 
 |---|---|
 | `elmerfem-<version>-linux-x86_64.tar.gz` | Linux x86-64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, RHEL 9 or later) |
 | `elmerfem-<version>-linux-arm64.tar.gz` | Linux arm64, same glibc floor |
-| `elmerfem-<version>-macos-arm64.tar.gz` | macOS on Apple silicon (best effort: published only when its build and check passed) |
+| `elmerfem-<version>-macos-arm64.tar.gz` | macOS 11 or newer on Apple silicon |
 | `elmerfem-<version>-windows-x86_64.tar.gz` | Windows 10/11 x64; Windows on ARM through x64 emulation |
 
 Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolver case.sif` and `bin/ElmerGrid`. Each folder carries a `BUILD-INFO.txt` naming the upstream commit and the build run.
@@ -21,7 +21,7 @@ Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolv
 
 - ElmerSolver and ElmerGrid, the solver modules and MATC.
 - One added solver module, `ElementAssembly`, compiled from [`modules/`](modules) against the unmodified release (since v26.2.1-2). It assembles and solves element matrices given in a file, with constraints between displacements: static and modal analysis, and since v26.2.1-3 also buckling, harmonic and transient analysis. It comes from [Elmer Studio](https://github.com/AltElmer/ElmerStudio). Its source is in each archive under `share/elmersolver/src`.
-- The Linux and Windows builds are serial. Open MPI loads its plugins and help files from fixed system paths, so it cannot be bundled relocatably on Linux, and Microsoft MPI is a separate system runtime on Windows. The macOS archive includes Open MPI.
+- All builds are serial. Open MPI loads its plugins and help files from fixed system paths, so it cannot be bundled relocatably, and Microsoft MPI is a separate system runtime on Windows. The macOS archives up to v26.2.1-2 also had Open MPI and `bin/ElmerSolver_mpi`; use `bin/ElmerSolver`, as on the other platforms.
 - Not included: ElmerGUI, ElmerPost and ElmerIce.
 
 ## Hardware and vendor neutral
@@ -35,13 +35,23 @@ Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolv
 
 The build fails, and nothing is published, if any of these fails:
 
-1. **Library resolution:** every executable, solver module and bundled library has to resolve to a file inside the archive or to the operating system itself. On Linux, no library may come from the build runner.
+1. **Library resolution:** every executable, solver module and bundled library has to resolve to a file inside the archive or to the operating system itself. On Linux, no library may come from the build runner. For macOS, every file also has to be arm64, signed, and made for macOS 11.
 2. **Clean-machine solve:** the published archive is unpacked on fresh runners and solves Elmer's own `ComponentResistance` test (ElmerGrid mesh, StatCurrentSolve). It has to write `TEST.PASSED`. The runners are:
    - Ubuntu 22.04 and 24.04, x86-64 and arm64;
-   - macOS arm64, with Homebrew's packages moved out of reach (best effort: a failure there holds back only the macOS archive);
-   - Windows x64, and Windows on ARM.
+   - Windows x64, and Windows on ARM;
+   - macOS arm64, if GitHub provides a runner within ten minutes. A failure there holds back the macOS archive. Without a runner it is published, and the release notes say that it has not run on a Mac.
 3. **Added module:** `ElementAssembly` has to reproduce exact static, modal, buckling, harmonic and transient answers on the same runners.
 4. **Baseline CPU:** the same solves again on the baseline x86-64 CPU under QEMU.
+
+## macOS without a Mac
+
+GitHub's macOS runners are scarce and often cancelled, so the macOS archive is compiled on Linux ([`macos/`](macos)), without a Mac and without Apple's SDK:
+
+- **Fortran:** conda-forge's GCC for `arm64-apple-darwin`.
+- **C and C++:** `zig cc`, which brings the headers and stubs of macOS's system library.
+- **Signing:** `rcodesign`, ad hoc. Apple silicon runs no unsigned code.
+
+The versions are pinned in [`macos/TOOLS`](macos/TOOLS). The method comes from [floss-macos-gui-mwe](https://github.com/Foadsf/floss-macos-gui-mwe). The signature is not a notarized one: macOS may block an archive downloaded with a browser until you run `xattr -dr com.apple.quarantine <folder>`.
 
 ## Making a release
 

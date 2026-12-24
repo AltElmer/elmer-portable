@@ -5,8 +5,9 @@ name: Portable Elmer
 # the solver modules in modules/, compiled against it.
 #
 # Each archive carries every shared library it needs beyond the operating system, is relocatable, and is proven on
-# a clean machine before anything is published: unpacked on a fresh runner (on macOS with Homebrew's packages moved
-# out of reach) it has to solve one of Elmer's own tests and the added modules' tests.  Out of scope: ElmerGUI, ElmerPost and ElmerIce.
+# a clean machine before anything is published: unpacked on a fresh runner it has to solve one of Elmer's own tests and
+# the added modules' tests (verify.sh).  The macOS archive is built on Linux (macos/), because GitHub's macOS runners are
+# scarce and often cancelled; it runs on a Mac too, if one turns up.  Out of scope: ElmerGUI, ElmerPost and ElmerIce.
 #
 # Push a tag  v<elmer-version>-<n>  (v26.2.1-1) to publish a GitHub Release; any other run builds and verifies only.
 
@@ -19,12 +20,12 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build:
     name: build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.best-effort == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -34,17 +35,15 @@ jobs:
           # Open MPI aborts in MPI_Init on a machine without it (seen on clean Ubuntu 22.04 and 24.04 runners).
           - target: linux-x86_64
             os: ubuntu-22.04
-            mpi: 'OFF'
+            linux: true
           - target: linux-arm64
             os: ubuntu-22.04-arm
-            mpi: 'OFF'
-          # macOS is best effort: a failing macOS job never holds back the Windows and Linux archives.  No Intel
-          # macOS build (the hosted Intel image takes over an hour and is the last of its kind).
+            linux: true
+          # compiled for macOS on Linux, see macos/setup.sh; serial for the same reason.  No Intel macOS build.
           - target: macos-arm64
-            os: macos-15
-            best-effort: true
-          # Serial on Windows: Microsoft MPI is a separate runtime a user would have to install.  Only the macOS archive
-          # bundles Open MPI (it passes the clean-machine solve there).
+            os: ubuntu-24.04
+            macos: true
+          # Serial on Windows: Microsoft MPI is a separate runtime a user would have to install.
           - target: windows-x86_64
             os: windows-2022
             mingw: true
@@ -82,7 +81,7 @@ jobs:
             || { echo "::error::ELMER_VERSION does not match the upstream tag"; exit 1; }
 
       - name: dependencies (linux)
-        if: runner.os == 'Linux'
+        if: matrix.linux
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -93,24 +92,17 @@ jobs:
             libnetcdf-dev libnetcdff-dev
           cmake --version | head -1; gfortran --version | head -1
 
-      # GNU for all three languages: AppleClang has no OpenMP, and mixing its runtime with gfortran's is asking for
-      # trouble later.
-      - name: dependencies (macos)
-        if: runner.os == 'macOS'
+      - name: compilers for macOS (macos)
+        if: matrix.macos
+        working-directory: .
         run: |
-          set -e
-          brew install gcc cmake ninja open-mpi openblas suite-sparse arpack netcdf
-          gccbin=$(ls $(brew --prefix)/bin/gcc-1* 2>/dev/null | sort -V | tail -1)
-          gxxbin=$(ls $(brew --prefix)/bin/g++-1* 2>/dev/null | sort -V | tail -1)
-          fcbin=$(ls $(brew --prefix)/bin/gfortran-1* 2>/dev/null | sort -V | tail -1)
-          for v in gccbin gxxbin fcbin; do
-            eval "val=\$$v"
-            [ -n "$val" ] || { echo "::error::could not find $v under $(brew --prefix)/bin"; exit 1; }
-          done
-          echo "CC=$gccbin"  >> "$GITHUB_ENV"
-          echo "CXX=$gxxbin" >> "$GITHUB_ENV"
-          echo "FC=$fcbin"   >> "$GITHUB_ENV"
-          echo "using $gccbin, $gxxbin, $fcbin"
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
+          bash self/macos/setup.sh tools
+          . self/macos/TOOLS
+          { echo "MACOS_TOOLS=$PWD/tools"; echo "MACOS_MIN=$MACOS_MIN"
+            echo "FC=$(ls "$PWD"/tools/cross/bin/arm64-apple-darwin*-gfortran) -isysroot $PWD/tools/sysroot -mmacosx-version-min=$MACOS_MIN -L$PWD/tools/target/lib"
+          } >> "$GITHUB_ENV"
 
       - name: dependencies (windows)
         if: matrix.mingw
@@ -175,15 +167,15 @@ jobs:
             [ "$pass" -lt 8 ] || break
           done
 
-      - name: configure and build (linux, macos)
-        if: '!matrix.mingw'
+      - name: configure and build (linux)
+        if: matrix.linux
         shell: bash
         run: |
           set -e
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$PWD/install" \
-            -DWITH_MPI=${{ matrix.mpi || 'ON' }} \
+            -DWITH_MPI=OFF \
             -DWITH_OpenMP=ON \
             -DWITH_LUA=ON \
             -DWITH_ELMERGUI=OFF \
@@ -195,6 +187,29 @@ jobs:
           cmake --build build
           cmake --install build
 
+      # USE_MACOS_PACKAGE_MANAGER=OFF: Elmer would look for Homebrew.  FC is for build.sh, the toolchain file names its own
+      - name: configure and build (macos)
+        if: matrix.macos
+        shell: bash
+        run: |
+          set -e
+          env -u FC cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/../self/macos/toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$PWD/install" \
+            -DWITH_MPI=OFF \
+            -DWITH_OpenMP=ON \
+            -DWITH_LUA=ON \
+            -DWITH_ELMERGUI=OFF \
+            -DWITH_ELMERPOST=OFF \
+            -DWITH_ElmerIce=OFF \
+            -DBYPASS_CPACK=ON \
+            -DBLA_VENDOR=OpenBLAS \
+            -DUSE_MACOS_PACKAGE_MANAGER=OFF \
+            -DCMAKE_C_FLAGS="-Wno-incompatible-pointer-types -Wno-incompatible-function-pointer-types"
+          cmake --build build
+          cmake --install build
+
       - name: added solver modules (linux, macos)
         if: '!matrix.mingw'
         shell: bash
@@ -203,7 +218,7 @@ jobs:
       # Everything beyond glibc, the dynamic loader and kernel/driver-bound libraries goes into lib/bundled, and every
       # binary looks beside itself and there.  Copying glibc would make an archive that breaks on another kernel.
       - name: bundle the shared libraries (linux)
-        if: runner.os == 'Linux'
+        if: matrix.linux
         shell: bash
         run: |
           set -euo pipefail
@@ -236,72 +251,12 @@ jobs:
               done
           echo "bundled $(ls "$libdir" | wc -l) libraries"
 
-      # Homebrew's libraries may name their own dependencies through @rpath (arm64 libstdc++ and libgfortran load
-      # @rpath/libgcc_s.1.1.dylib): such names are looked up in Homebrew's library folders and bundled too.
-      - name: bundle the shared libraries (macos)
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          libdir="install/lib/bundled"
-          mkdir -p "$libdir"
-          brewlibs="$(brew --prefix gcc)/lib/gcc/current $(brew --prefix)/lib"
-          for d in "$(brew --prefix)"/opt/*/lib; do brewlibs="$brewlibs $d"; done
-          resolve_rpath() {
-            local name="$1" d
-            for d in $brewlibs; do
-              [ -f "$d/$name" ] && { echo "$d/$name"; return; }
-            done
-          }
-          pass=0
-          while : ; do
-            pass=$((pass+1))
-            before=$(ls "$libdir" | wc -l)
-            while read -r bin; do
-              otool -L "$bin" 2>/dev/null | tail -n +2 | awk '{print $1}' | while read -r dep; do
-                case "$dep" in
-                  /usr/lib/*|/System/*) continue ;;
-                  @rpath/*|@loader_path/*|@executable_path/*)
-                    name=$(basename "$dep")
-                    [ -n "$(find install -name "$name" -print -quit)" ] && continue
-                    dep=$(resolve_rpath "$name")
-                    [ -n "$dep" ] || continue ;;
-                esac
-                [ -f "$dep" ] || continue
-                cp -n "$dep" "$libdir/" 2>/dev/null || true
-                chmod u+w "$libdir/$(basename "$dep")" 2>/dev/null || true
-              done
-            done < <(find install -type f \( -perm -u+x -o -name '*.dylib' \))
-            after=$(ls "$libdir" | wc -l)
-            echo "pass $pass: $before -> $after libraries"
-            [ "$after" -gt "$before" ] || break
-            [ "$pass" -lt 8 ] || break
-          done
-          retarget() {
-            local f="$1" rp="$2"
-            otool -L "$f" 2>/dev/null | tail -n +2 | awk '{print $1}' | while read -r dep; do
-              case "$dep" in
-                /usr/lib/*|/System/*|@*) continue ;;
-              esac
-              install_name_tool -change "$dep" "@rpath/$(basename "$dep")" "$f" 2>/dev/null || true
-            done
-            install_name_tool -add_rpath "$rp" "$f" 2>/dev/null || true
-          }
-          find install -type f -perm -u+x -exec sh -c 'file "$1" | grep -qi "Mach-O.*executable"' _ {} \; -print \
-            | while read -r bin; do retarget "$bin" "@executable_path/../lib/bundled"; done
-          find install \( -name '*.dylib' -o -name '*.so' \) -type f \
-            | while read -r so; do
-                retarget "$so" "@loader_path"
-                install_name_tool -add_rpath "@loader_path/../../../lib/bundled" "$so" 2>/dev/null || true
-                install_name_tool -add_rpath "@loader_path/../bundled" "$so" 2>/dev/null || true
-              done
-          # install_name_tool invalidates the signatures; arm64 refuses to run unsigned code
-          find install -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) \
-            -exec sh -c 'file "$1" | grep -q "Mach-O"' _ {} \; -print \
-            | while read -r f; do codesign --force --sign - "$f" 2>/dev/null || true; done
-          echo "bundled $(ls "$libdir" | wc -l) libraries"
+      - name: bundle the shared libraries, sign and check every file (macos)
+        if: matrix.macos
+        run: python3 ../self/macos/bundle.py install "$MACOS_TOOLS" "$MACOS_MIN"
 
       - name: nothing may be left unresolved
+        if: '!matrix.macos'
         shell: bash
         run: |
           set -uo pipefail
@@ -317,7 +272,7 @@ jobs:
                 echo "::error::$bin needs $dll, which is neither bundled nor part of Windows"; missing=1
               done
             done
-          elif [ "${{ runner.os }}" = "Linux" ]; then
+          else
             while read -r bin; do
               out=$(ldd "$bin" 2>/dev/null | grep 'not found' || true)
               [ -z "$out" ] || { echo "::error::$bin has unresolved libraries:"; echo "$out"; missing=1; }
@@ -327,23 +282,6 @@ jobs:
                     | grep -v "$PWD/install/" || true)
               [ -z "$out" ] || { echo "::error::$bin loads libraries from the runner:"; echo "$out"; missing=1; }
             done < <(find install -type f \( -perm -u+x -o -name '*.so*' \) -exec file {} + | grep -i 'ELF' | cut -d: -f1)
-          else
-            while read -r bin; do
-              self=$(otool -D "$bin" 2>/dev/null | tail -n +2)
-              while read -r dep; do
-                [ -n "$dep" ] && [ "$dep" != "$self" ] || continue
-                case "$dep" in
-                  /usr/lib/*|/System/*) continue ;;
-                  @*)
-                    name=$(basename "$dep")
-                    [ -n "$(find install -name "$name" -print -quit)" ] && continue
-                    echo "::error::$bin needs $dep, which the archive does not carry"; missing=1 ;;
-                  *)
-                    echo "::error::$bin still points outside the archive: $dep"; missing=1 ;;
-                esac
-              done < <(otool -L "$bin" 2>/dev/null | tail -n +2 | awk '{print $1}')
-            done < <(find install -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \) \
-                       -exec sh -c 'file "$1" | grep -q "Mach-O"' _ {} \; -print)
           fi
           [ "$missing" -eq 0 ] || exit 1
           echo "ok: every binary resolves inside the archive"
@@ -375,13 +313,11 @@ jobs:
           compression-level: 0
 
   # The archive that will be published, on a fresh runner, solving one of Elmer's own tests (StatCurrentSolve, a
-  # Fortran module loaded at run time).  On macOS Homebrew's packages are moved away first: the hosted images carry
-  # Homebrew's gcc, whose libraries dyld would otherwise find by their build-machine paths.
+  # Fortran module loaded at run time), and the added modules' tests.
   verify:
     name: verify ${{ matrix.target }} on ${{ matrix.os }}
     needs: build
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.best-effort == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -392,9 +328,6 @@ jobs:
             os: ubuntu-24.04
           - target: linux-arm64
             os: ubuntu-22.04-arm
-          - target: macos-arm64
-            os: macos-15
-            best-effort: true
           - target: windows-x86_64
             os: windows-2022
           - target: windows-x86_64
@@ -419,43 +352,9 @@ jobs:
           name: elmerfem-${{ matrix.target }}
           path: dl
 
-      - name: hide the package manager's libraries (macos)
-        if: runner.os == 'macOS'
-        run: |
-          prefix=$(brew --prefix)
-          for d in Cellar opt lib; do
-            [ -e "$prefix/$d" ] && sudo mv "$prefix/$d" "$prefix/$d.hidden-for-verify"
-          done
-          true
-
-      - name: solve an Elmer test with the unpacked archive
+      - name: solve Elmer's test and the added modules' tests with the unpacked archive
         shell: bash
-        run: |
-          set -e
-          tar xzf dl/*.tar.gz
-          d="$PWD/$(basename dl/*.tar.gz .tar.gz)"
-          cat "$d/BUILD-INFO.txt"
-          es=$(find "$d/bin" \( -name ElmerSolver -o -name ElmerSolver.exe -o -name ElmerSolver_mpi \) -type f | sort | head -1)
-          eg=$(find "$d/bin" \( -name ElmerGrid -o -name ElmerGrid.exe \) -type f | head -1)
-          cp -r src/fem/tests/ComponentResistance case
-          cd case
-          export ELMER_HOME="$d" OMP_NUM_THREADS=1
-          if command -v cygpath >/dev/null; then export ELMER_HOME=$(cygpath -w "$d"); fi
-          "$eg" 1 2 blocks.grd > grid.log 2>&1 || { cat grid.log; echo "::error::ElmerGrid failed"; exit 1; }
-          "$es" case.sif > solver.log 2>&1 || { tail -n 60 solver.log; echo "::error::ElmerSolver failed"; exit 1; }
-          grep -m1 -i 'version' solver.log || true
-          tail -n 8 solver.log
-          [ "$(tr -d '[:space:]' < TEST.PASSED 2>/dev/null)" = "1" ] \
-            || { echo "::error::ComponentResistance did not pass (TEST.PASSED: $(cat TEST.PASSED 2>/dev/null))"; exit 1; }
-          echo "ok: $(basename "$es") solved ComponentResistance on ${{ matrix.os }}"
-
-      - name: the added solver modules give exact answers
-        shell: bash
-        run: |
-          set -e
-          d="$PWD/$(basename dl/*.tar.gz .tar.gz)"
-          for py in /usr/bin/python3 python3 python; do "$py" -c "" 2>/dev/null && break; done
-          "$py" self/modules/test_ElementAssembly.py "$d" work-modules
+        run: bash self/verify.sh dl src/fem/tests/ComponentResistance
 
       # Any x86-64 CPU, not only the runner's: the same solve under QEMU emulating the baseline x86-64 (no SSE3,
       # no AVX).  A binary or library built for a newer CPU stops here with an illegal instruction.
@@ -485,22 +384,45 @@ jobs:
           name: verified-${{ matrix.target }}--${{ matrix.os }}
           path: marker/*
 
-      - name: bring the package manager's libraries back (macos)
-        if: always() && runner.os == 'macOS'
-        run: |
-          for prefix in /opt/homebrew /usr/local; do
-            for d in Cellar opt lib; do
-              [ -e "$prefix/$d.hidden-for-verify" ] && sudo mv "$prefix/$d.hidden-for-verify" "$prefix/$d"
-            done
-          done
-          true
+  # The macOS archive on a real Mac.  Nothing waits long for this job: publish looks at what it left behind.  If it ran and
+  # failed, the macOS archive is held back; if GitHub gave no runner, the release notes say that it did not run.
+  mac:
+    name: run macos-arm64 on macos-15 (if a runner turns up)
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: self
+      - id: pin
+        run: grep '^ELMER_' self/ELMER_VERSION >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: ElmerCSC/elmerfem
+          ref: ${{ steps.pin.outputs.ELMER_COMMIT }}
+          path: src
+          sparse-checkout: fem/tests/ComponentResistance
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: elmerfem-macos-arm64
+          path: dl
+      - id: solve
+        run: bash self/verify.sh dl src/fem/tests/ComponentResistance
+      - if: always() && steps.solve.outcome != 'skipped' && steps.solve.outcome != 'cancelled'
+        run: echo "${{ steps.solve.outcome }}" > said
+      - if: always() && steps.solve.outcome != 'skipped' && steps.solve.outcome != 'cancelled'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-${{ steps.solve.outcome }}
+          path: said
 
   publish:
     name: GitHub Release
     needs: verify
-    # runs even when a verify job failed or never got a runner (macOS capacity): the step "keep the verified
-    # archives" publishes only archives whose every verify job passed, and requires Linux and Windows
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    # without a tag it does everything but the release itself, so that these steps are tested before they are needed
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -514,22 +436,41 @@ jobs:
           pattern: verified-*
           path: verified
           merge-multiple: true
-      # an archive goes out only if every verify job of its target passed (macOS is best effort and may be missing)
-      - name: keep the verified archives
+      # an archive goes out only if every verify job of its target passed
+      - name: every archive is there and verified
         run: |
           set -euo pipefail
           ls verified
           declare -A runners=( [linux-x86_64]="ubuntu-22.04 ubuntu-24.04" [linux-arm64]="ubuntu-22.04-arm"
-                               [macos-arm64]="macos-15" [windows-x86_64]="windows-2022 windows-11-arm" )
-          for a in dist/*.tar.gz; do
-            t=$(basename "$a" .tar.gz | sed -E 's/^elmerfem-[0-9.]+-//')
-            ok=1
-            for r in ${runners[$t]:-none}; do [ -f "verified/$t--$r" ] || ok=0; done
-            if [ "$ok" = 1 ]; then echo "publishing $a"; else echo "::warning::not publishing $a (not verified)"; rm -f "$a"; fi
+                               [windows-x86_64]="windows-2022 windows-11-arm" )
+          for t in "${!runners[@]}"; do
+            for r in ${runners[$t]}; do [ -f "verified/$t--$r" ] || { echo "::error::$t was not verified on $r"; exit 1; }; done
           done
-          for must in linux-x86_64 linux-arm64 windows-x86_64; do
-            ls dist/*-"$must".tar.gz >/dev/null 2>&1 || { echo "::error::no verified $must archive"; exit 1; }
+          for t in "${!runners[@]}" macos-arm64; do
+            ls dist/*-"$t".tar.gz || { echo "::error::no $t archive"; exit 1; }
           done
+      - name: what the Mac said
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          mac=none
+          for i in $(seq 40); do                                   # at most ten minutes
+            got=$(gh api "$run/artifacts?per_page=100" --jq '.artifacts[].name | select(startswith("mac-"))' | tail -1)
+            [ -z "$got" ] || { mac=${got#mac-}; break; }
+            state=$(gh api "$run/jobs?per_page=100" --jq '.jobs[] | select(.name | startswith("run macos-arm64")) | .status')
+            [ "$state" != completed ] || { [ "$mac" = none ] || break; mac=gone; continue; }   # one more look at the artifacts
+            sleep 15
+          done
+          case "$mac" in
+            success) echo "MAC_NOTE=- macOS arm64: macOS 11 or newer, serial; built on Linux, solved both tests on macOS 15" >> "$GITHUB_ENV" ;;
+            failure) echo "::error::the macOS archive failed on a Mac and is held back"; rm dist/*-macos-arm64.tar.gz
+                     echo "MAC_NOTE=- macOS arm64: held back, its check on a Mac failed" >> "$GITHUB_ENV" ;;
+            *) echo "::warning::no macOS runner: the macOS archive was built and checked on Linux only"
+               echo "MAC_NOTE=- macOS arm64: macOS 11 or newer, serial; built on Linux and NOT yet run on a Mac (no runner was available); please report problems" >> "$GITHUB_ENV" ;;
+          esac
+          echo "mac: $mac"
       - name: create the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -542,20 +483,23 @@ jobs:
             echo "(https://github.com/ElmerCSC/elmerfem, tag ${ELMER_TAG}, commit ${ELMER_COMMIT})."
             echo
             echo "New in v26.2.1-3: the added solver module ElementAssembly also does buckling, harmonic and transient analysis and"
-            echo "several static loads at once. Elmer itself is unchanged since v26.2.1-1."
+            echo "several static loads at once. The macOS archive is now built on Linux, for macOS 11 and newer, and is serial like the others"
+            echo "(up to v26.2.1-2 it also had Open MPI and bin/ElmerSolver_mpi). Elmer's source is unchanged since v26.2.1-1."
             echo
             echo "ElementAssembly (from https://github.com/AltElmer/ElmerStudio, since v26.2.1-2) assembles and solves element matrices"
             echo "given in a file, with constraints between displacements."
             echo
             echo "ElmerSolver, ElmerGrid and the solver modules with every shared library they need beyond the operating system."
-            echo "Unpack anywhere and run bin/ElmerSolver; set ELMER_HOME to the unpacked folder. Each archive solved Elmer's"
-            echo "ComponentResistance test and the added module's tests on a clean runner before this release was made (macOS with Homebrew hidden)."
+            echo "Unpack anywhere and run bin/ElmerSolver; set ELMER_HOME to the unpacked folder. The Linux and Windows archives solved Elmer's"
+            echo "ComponentResistance test and the added module's tests on clean runners before this release was made; for macOS see below."
             echo
             echo "- Linux x86_64 and arm64: glibc 2.35 or newer (Ubuntu 22.04+), serial"
-            echo "- macOS arm64 (when its best-effort build passed): Open MPI included"
+            echo "$MAC_NOTE"
             echo "- Windows x86_64: serial (no MPI); also runs on Windows on ARM under emulation"
             echo
             echo "Not included: ElmerGUI, ElmerPost, ElmerIce. License: GPL-2.0-or-later / LGPL-2.1 (LICENSES_GPL.txt in each archive)."
           } > notes.md
+          cat notes.md
+          [[ "$GITHUB_REF" == refs/tags/v* ]] || { echo 'no tag: nothing is published'; exit 0; }
           gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}" \
             --title "Elmer FEM ${ELMER_VERSION} portable (${GITHUB_REF_NAME})" --notes-file notes.md

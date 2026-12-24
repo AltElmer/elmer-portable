@@ -1,0 +1,9 @@
+# Pinned tools that make macOS binaries on Linux; bump = change the version and the SHA-256
+ZIG_URL=https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+ZIG_SHA256=70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00
+RCODESIGN_URL=https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F0.29.0/apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+RCODESIGN_SHA256=dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
+# conda-forge: the cross compiler (runs on Linux) and the libraries of the target
+CROSS="gfortran_impl_osx-arm64=16.2.0 cctools_osx-arm64=1030.6.3 ld64_osx-arm64=956.6"
+TARGET="libgfortran5=16.2.0 libgfortran=16.2.0 libopenblas=0.3.34 openblas=0.3.34 llvm-openmp"
+MACOS_MIN=11.0
