@@ -2,7 +2,7 @@
 
 Self-contained builds of the [Elmer FEM](https://github.com/ElmerCSC/elmerfem) solver for Linux, macOS and Windows. Each is built from an **unmodified upstream release** and runs on a machine with nothing installed.
 
-Elmer's developers publish source releases. Their prebuilt binaries cover Windows only, and Linux users get distribution packages that install into the system. This repository holds no Elmer source. Its CI fetches the upstream release named in [`ELMER_VERSION`](ELMER_VERSION) (tag and commit, checked against each other), builds it, and copies in every shared library the binaries need. Before anything is published, it checks each archive on a clean machine.
+Elmer's developers publish source releases. Their prebuilt binaries cover Windows only, and Linux users get distribution packages that install into the system. This repository holds no Elmer source, only the one module it adds. Its CI fetches the upstream release named in [`ELMER_VERSION`](ELMER_VERSION) (tag and commit, checked against each other), builds it, and copies in every shared library the binaries need. Before anything is published, it checks each archive on a clean machine.
 
 ## Download
 
@@ -20,6 +20,7 @@ Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolv
 ## What is in an archive
 
 - ElmerSolver and ElmerGrid, the solver modules and MATC.
+- One added solver module, `ElementAssembly`, compiled from [`modules/`](modules) against the unmodified release (since v26.2.1-2). It assembles and solves element matrices given in a file, with constraints between displacements, and comes from [Elmer Studio](https://github.com/AltElmer/ElmerStudio). Its source is in each archive under `share/elmersolver/src`.
 - The Linux and Windows builds are serial. Open MPI loads its plugins and help files from fixed system paths, so it cannot be bundled relocatably on Linux, and Microsoft MPI is a separate system runtime on Windows. The macOS archive includes Open MPI.
 - Not included: ElmerGUI, ElmerPost and ElmerIce.
 
@@ -39,7 +40,8 @@ The build fails, and nothing is published, if any of these fails:
    - Ubuntu 22.04 and 24.04, x86-64 and arm64;
    - macOS arm64, with Homebrew's packages moved out of reach (best effort: a failure there holds back only the macOS archive);
    - Windows x64, and Windows on ARM.
-3. **Baseline CPU:** the same solve again on the baseline x86-64 CPU under QEMU.
+3. **Added module:** `ElementAssembly` has to reproduce exact static and modal answers on the same runners.
+4. **Baseline CPU:** the same solves again on the baseline x86-64 CPU under QEMU.
 
 ## Making a release
 
@@ -49,4 +51,4 @@ The build fails, and nothing is published, if any of these fails:
 
 ## License
 
-The archives contain Elmer FEM, licensed under GPL-2.0-or-later (ElmerSolver) and LGPL-2.1 (libraries); the licenses are in each archive as `LICENSES_GPL.txt`. The corresponding source is the upstream tag named in `BUILD-INFO.txt`. The build scripts in this repository are GPL-3.0-or-later.
+The archives contain Elmer FEM, licensed under GPL-2.0-or-later (ElmerSolver) and LGPL-2.1 (libraries); the licenses are in each archive as `LICENSES_GPL.txt`. The corresponding source is the upstream tag named in `BUILD-INFO.txt`; the added module (GPL-2.0-or-later) comes with its own source. The build scripts in this repository are GPL-3.0-or-later.

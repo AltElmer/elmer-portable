@@ -1,11 +1,12 @@
 name: Portable Elmer
 
 # Self-contained archives of the Elmer FEM solver (ElmerSolver, ElmerGrid and the solver modules) built from an
-# unmodified upstream release of https://github.com/ElmerCSC/elmerfem, pinned in ELMER_VERSION by tag and commit.
+# unmodified upstream release of https://github.com/ElmerCSC/elmerfem, pinned in ELMER_VERSION by tag and commit, plus
+# the solver modules in modules/, compiled against it.
 #
 # Each archive carries every shared library it needs beyond the operating system, is relocatable, and is proven on
 # a clean machine before anything is published: unpacked on a fresh runner (on macOS with Homebrew's packages moved
-# out of reach) it has to solve one of Elmer's own tests.  Out of scope: ElmerGUI, ElmerPost and ElmerIce.
+# out of reach) it has to solve one of Elmer's own tests and the added modules' tests.  Out of scope: ElmerGUI, ElmerPost and ElmerIce.
 #
 # Push a tag  v<elmer-version>-<n>  (v26.2.1-1) to publish a GitHub Release; any other run builds and verifies only.
 
@@ -145,6 +146,11 @@ jobs:
           cmake --build build
           cmake --install build
 
+      - name: added solver modules (windows)
+        if: matrix.mingw
+        shell: msys2 {0}
+        run: bash ../self/modules/build.sh install
+
       # DLLs have dependencies of their own: repeat until nothing new appears
       - name: bundle the runtime (windows)
         if: matrix.mingw
@@ -188,6 +194,11 @@ jobs:
             -DCMAKE_INSTALL_RPATH='$ORIGIN/../lib:$ORIGIN/../lib/elmersolver'
           cmake --build build
           cmake --install build
+
+      - name: added solver modules (linux, macos)
+        if: '!matrix.mingw'
+        shell: bash
+        run: bash ../self/modules/build.sh install "${FC:-gfortran}"
 
       # Everything beyond glibc, the dynamic loader and kernel/driver-bound libraries goes into lib/bundled, and every
       # binary looks beside itself and there.  Copying glibc would make an archive that breaks on another kernel.
@@ -348,6 +359,7 @@ jobs:
           cat > "dist/$name/BUILD-INFO.txt" <<EOF
           Elmer FEM ${{ steps.pin.outputs.ELMER_VERSION }}, portable build for ${{ matrix.target }}
           Source: https://github.com/ElmerCSC/elmerfem, tag ${{ steps.pin.outputs.ELMER_TAG }}, commit ${{ steps.pin.outputs.ELMER_COMMIT }} (unmodified)
+          Added: $(ls install/share/elmersolver/src | sed 's/\.F90//' | paste -sd' ' -) (source in share/elmersolver/src; from https://github.com/AltElmer/ElmerStudio)
           Built by: https://github.com/${GITHUB_REPOSITORY}, commit ${GITHUB_SHA}, run ${GITHUB_RUN_ID}, runner ${{ matrix.os }}
           Included: ElmerSolver, ElmerGrid, the solver modules and every shared library beyond the operating system
           Not included: ElmerGUI, ElmerPost, ElmerIce
@@ -437,6 +449,14 @@ jobs:
             || { echo "::error::ComponentResistance did not pass (TEST.PASSED: $(cat TEST.PASSED 2>/dev/null))"; exit 1; }
           echo "ok: $(basename "$es") solved ComponentResistance on ${{ matrix.os }}"
 
+      - name: the added solver modules give exact answers
+        shell: bash
+        run: |
+          set -e
+          d="$PWD/$(basename dl/*.tar.gz .tar.gz)"
+          for py in /usr/bin/python3 python3 python; do "$py" -c "" 2>/dev/null && break; done
+          "$py" self/modules/test_ElementAssembly.py "$d" work-modules
+
       # Any x86-64 CPU, not only the runner's: the same solve under QEMU emulating the baseline x86-64 (no SSE3,
       # no AVX).  A binary or library built for a newer CPU stops here with an illegal instruction.
       - name: solve on a baseline x86-64 CPU (QEMU)
@@ -451,6 +471,8 @@ jobs:
           qemu-x86_64 -cpu qemu64 "$d/bin/ElmerGrid" 1 2 blocks.grd > grid.log 2>&1
           qemu-x86_64 -cpu qemu64 "$d/bin/ElmerSolver" case.sif > solver.log 2>&1 || { tail -n 40 solver.log; exit 1; }
           [ "$(tr -d '[:space:]' < TEST.PASSED)" = "1" ] || { tail -n 40 solver.log; exit 1; }
+          cd ..
+          RUN_WITH="qemu-x86_64 -cpu qemu64" python3 self/modules/test_ElementAssembly.py "$d" work-modules-qemu
           echo "ok: solved on QEMU's baseline x86-64 CPU"
 
       # publish takes an archive only with a marker from every verify job of its target
@@ -519,9 +541,12 @@ jobs:
             echo "Elmer FEM ${ELMER_VERSION}: portable, self-contained builds of the unmodified upstream release"
             echo "(https://github.com/ElmerCSC/elmerfem, tag ${ELMER_TAG}, commit ${ELMER_COMMIT})."
             echo
+            echo "Added since v26.2.1-1: the solver module ElementAssembly (from https://github.com/AltElmer/ElmerStudio), which"
+            echo "assembles and solves element matrices given in a file, with constraints between displacements. Elmer itself is unchanged."
+            echo
             echo "ElmerSolver, ElmerGrid and the solver modules with every shared library they need beyond the operating system."
             echo "Unpack anywhere and run bin/ElmerSolver; set ELMER_HOME to the unpacked folder. Each archive solved Elmer's"
-            echo "ComponentResistance test on a clean runner before this release was made (macOS with Homebrew hidden)."
+            echo "ComponentResistance test and the added module's tests on a clean runner before this release was made (macOS with Homebrew hidden)."
             echo
             echo "- Linux x86_64 and arm64: glibc 2.35 or newer (Ubuntu 22.04+), serial"
             echo "- macOS arm64 (when its best-effort build passed): Open MPI included"
