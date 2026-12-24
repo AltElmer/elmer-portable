@@ -20,7 +20,7 @@ Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolv
 ## What is in an archive
 
 - ElmerSolver and ElmerGrid, the solver modules and MATC.
-- One added solver module, `ElementAssembly`, compiled from [`modules/`](modules) against the unmodified release (since v26.2.1-2). It assembles and solves element matrices given in a file, with constraints between displacements, and comes from [Elmer Studio](https://github.com/AltElmer/ElmerStudio). Its source is in each archive under `share/elmersolver/src`.
+- One added solver module, `ElementAssembly`, compiled from [`modules/`](modules) against the unmodified release (since v26.2.1-2). It assembles and solves element matrices given in a file, with constraints between displacements: static and modal analysis, and since v26.2.1-3 also buckling, harmonic and transient analysis. It comes from [Elmer Studio](https://github.com/AltElmer/ElmerStudio). Its source is in each archive under `share/elmersolver/src`.
 - The Linux and Windows builds are serial. Open MPI loads its plugins and help files from fixed system paths, so it cannot be bundled relocatably on Linux, and Microsoft MPI is a separate system runtime on Windows. The macOS archive includes Open MPI.
 - Not included: ElmerGUI, ElmerPost and ElmerIce.
 
@@ -40,7 +40,7 @@ The build fails, and nothing is published, if any of these fails:
    - Ubuntu 22.04 and 24.04, x86-64 and arm64;
    - macOS arm64, with Homebrew's packages moved out of reach (best effort: a failure there holds back only the macOS archive);
    - Windows x64, and Windows on ARM.
-3. **Added module:** `ElementAssembly` has to reproduce exact static and modal answers on the same runners.
+3. **Added module:** `ElementAssembly` has to reproduce exact static, modal, buckling, harmonic and transient answers on the same runners.
 4. **Baseline CPU:** the same solves again on the baseline x86-64 CPU under QEMU.
 
 ## Making a release

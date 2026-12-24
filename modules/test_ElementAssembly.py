@@ -2,9 +2,11 @@
 
     python test_ElementAssembly.py <Elmer folder> <work folder> [<module path without suffix>]
 
-Three chains of springs: a static one with a prescribed displacement and two coupled ends (direct solver), a large one on
-elastic ground (conjugate gradients), and the lowest frequencies of one with masses (Arpack).
+Chains of springs: a static one with a prescribed displacement and two coupled ends (direct solver), a large one on elastic
+ground (conjugate gradients), the lowest frequencies of one with masses (Arpack), buckling with load factors of both signs,
+harmonic vibration with damping, free vibration in time, and several static loads at once.
 """
+import cmath
 import math
 import os
 import struct
@@ -40,8 +42,9 @@ End
 '''
 
 
-def solve(home, folder, module, rows, const, load, groups, modes=0, ask=0):
-    """rows: per displacement its (unknown, factor) pairs; groups: (dofs per element, one K, one M or None)."""
+def solve(home, folder, module, rows, const, load, groups, modes=0, ask=0, kind=0, tail=()):
+    """rows: per displacement its (unknown, factor) pairs; groups: (dofs per element, one K, one M or None, C, H).
+    kind, tail: the other kinds of solution, and what they read after the matrices."""
     os.makedirs(os.path.join(folder, "mesh"), exist_ok=True)
     unknowns = 1 + max(c for r in rows for c, _ in r)
     ptr = [1]
@@ -52,14 +55,17 @@ def solve(home, folder, module, rows, const, load, groups, modes=0, ask=0):
     with open(os.path.join(folder, "assembly.bin"), "wb") as f:
         def ints(v): f.write(struct.pack("<%di" % len(v), *v))
         def reals(v): f.write(struct.pack("<%dd" % len(v), *v))
-        ints([MAGIC, len(rows), unknowns, len(col), len(groups), modes, ask, 0])
+        ints([MAGIC, len(rows), unknowns, len(col), len(groups), modes, ask, kind])
         ints(ptr), ints(col), reals(coef), reals(const), reals(load)
-        for dofs, K, M in groups:
-            ints([len(dofs), len(dofs[0]), int(M is not None), 0])
+        for dofs, K, *more in groups:
+            ints([len(dofs), len(dofs[0]), sum(1 << i for i, Q in enumerate(more) if Q is not None), 0])
             ints([d + 1 for e in dofs for d in e])
             reals(K * len(dofs))
-            if M is not None:
-                reals(M * len(dofs))
+            for Q in more:
+                if Q is not None:
+                    reals(Q * len(dofs))
+        for v in tail:
+            (ints if isinstance(v[0], int) else reals)(v)
     for name, text in (("header", "2 1 0\n1\n202 1\n"), ("nodes", "1 -1 0 0 0\n2 -1 1 0 0\n"), ("elements", "1 1 202 1 2\n"),
                        ("boundary", "")):
         with open(os.path.join(folder, "mesh", "mesh." + name), "w") as f:
@@ -122,6 +128,53 @@ def main():
     found = sorted(v[i * (n + 2)] for i in range(count))[:wanted]
     exact = [4 * k / m * math.sin((2 * j + 1) * math.pi / (2 * (2 * n + 1))) ** 2 for j in range(wanted)]
     check("modal, the lowest %d eigenvalues" % wanted, max(abs(a / b - 1) for a, b in zip(found, exact)), 1e-6)
+    n, m, wanted = 150, 2.0, 6                                               # two chains; the loads of the second one pull
+    rows = [[]] + [[(i, 1.0)] for i in range(n)] + [[]] + [[(n + i, 1.0)] for i in range(n)]
+    chains = [([(s + i, s + i + 1) for i in range(n)], spring, [0.0, 0.0, 0.0, q]) for s, q in ((0, m), (n + 1, -m))]
+    kind, count, v, _ = solve(home, os.path.join(work, "buckling"), module, rows, [0.0] * (2 * n + 2), [0.0] * (2 * n + 2), chains,
+                              wanted, wanted + 4, kind=1)
+    assert kind == 3 and count >= wanted
+    found = sorted((v[i * (2 * n + 3)] for i in range(count)), key=abs)[:wanted]
+    exact = [4 * k / m * math.sin((2 * j + 1) * math.pi / (2 * (2 * n + 1))) ** 2 for j in range(wanted // 2)]
+    error = max(abs(a / b - 1) for a, b in zip(sorted(found), sorted(exact + [-x for x in exact])))
+    check("buckling, load factors of both signs", error, 1e-8)
+
+    n, m, c, h = 200, 2.0, 3.0, 40.0                                         # u(0) = 0, 1 + 0.5i newton at the end
+    omega = [5.0, 30.0]
+    rows, nd = [[]] + [[(i, 1.0)] for i in range(n)], n + 1
+    kind, count, v, _ = solve(home, os.path.join(work, "harmonic"), module, rows, [0.0] * nd, [0.0] * nd,
+                              [([(i, i + 1) for i in range(n)], spring, [0.0, 0.0, 0.0, m], [c, -c, -c, c], [h, -h, -h, h])], kind=2,
+                              tail=([2, 1, 0, 0], [0.0] * n + [1.0], [0.0] * nd, omega, [1.0, 1.0], [0.5, 0.5]))
+    assert kind == 4 and count == 2
+    error = 0.0
+    for s, w in enumerate(omega):
+        z = k + 1j * (w * c + h)                                             # waves: z (2 u - u' - u'') = m w^2 u, u = A sin(a i)
+        a = 2 * cmath.asin(cmath.sqrt(m * w * w / z) / 2)
+        amp = (1 + 0.5j) / (z * (cmath.sin(a * n) - cmath.sin(a * (n - 1))) - m * w * w * cmath.sin(a * n))
+        want = [amp * cmath.sin(a * i) for i in range(nd)]
+        got = [complex(v[2 * nd * s + i], v[2 * nd * s + nd + i]) for i in range(nd)]
+        error = max(error, max(abs(x - y) for x, y in zip(got, want)) / max(map(abs, want)))
+    check("harmonic, damped waves", error, 1e-9)
+
+    n, m, steps, dt = 100, 2.0, 200, 0.05                                    # the lowest mode vibrates freely
+    rows, nd = [[]] + [[(i, 1.0)] for i in range(n)], n + 1
+    shape = [math.sin((i * math.pi) / (2 * n + 1)) for i in range(nd)]
+    w = 2 * math.sqrt(k / m) * math.sin(math.pi / (2 * (2 * n + 1)))
+    turn = 2 * math.atan(w * dt / 2)                                         # what Newmark's rule makes of w dt
+    kind, count, v, _ = solve(home, os.path.join(work, "transient"), module, rows, [0.0] * nd, [0.0] * nd,
+                              [([(i, i + 1) for i in range(n)], spring, [0.0, 0.0, 0.0, m])], kind=3,
+                              tail=([steps, 1, 0, 0], [0.0] * nd, [0.0] * nd, [dt, 0.5, 0.25, 0.0, 0.0], [0.0] * (steps + 1), [1] * steps,
+                                    shape, [0.0] * nd, [-w * w * x for x in shape]))
+    assert kind == 5 and count == steps
+    error = max(abs(v[3 * nd * s + i] - shape[i] * math.cos((s + 1) * turn)) for s in range(steps) for i in range(nd))
+    check("transient, %d steps of free vibration" % steps, error, 1e-9)
+
+    kind, count, v, _ = solve(home, os.path.join(work, "several"), module, rows, [0.0] * nd, [0.0] * nd,
+                              [([(i, i + 1) for i in range(n)], spring, None)], kind=4,
+                              tail=([2, 2, 0, 0], [0.0] * n + [1.0] + [0.0] * nd, [0.0] * nd + [0.1] + [0.0] * n, [2.0, 0.0, 3.0, 1.0]))
+    assert kind == 6 and count == 2
+    error = max(abs(v[nd * s + i] - (f * i / k + g)) for s, (f, g) in enumerate(((2.0, 0.0), (3.0, 0.1))) for i in range(nd))
+    check("static, several loads and moved supports", error, 1e-10)
     print("ok: the ElementAssembly module")
 
 

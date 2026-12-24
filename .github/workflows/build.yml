@@ -541,8 +541,11 @@ jobs:
             echo "Elmer FEM ${ELMER_VERSION}: portable, self-contained builds of the unmodified upstream release"
             echo "(https://github.com/ElmerCSC/elmerfem, tag ${ELMER_TAG}, commit ${ELMER_COMMIT})."
             echo
-            echo "Added since v26.2.1-1: the solver module ElementAssembly (from https://github.com/AltElmer/ElmerStudio), which"
-            echo "assembles and solves element matrices given in a file, with constraints between displacements. Elmer itself is unchanged."
+            echo "New in v26.2.1-3: the added solver module ElementAssembly also does buckling, harmonic and transient analysis and"
+            echo "several static loads at once. Elmer itself is unchanged since v26.2.1-1."
+            echo
+            echo "ElementAssembly (from https://github.com/AltElmer/ElmerStudio, since v26.2.1-2) assembles and solves element matrices"
+            echo "given in a file, with constraints between displacements."
             echo
             echo "ElmerSolver, ElmerGrid and the solver modules with every shared library they need beyond the operating system."
             echo "Unpack anywhere and run bin/ElmerSolver; set ELMER_HOME to the unpacked folder. Each archive solved Elmer's"
