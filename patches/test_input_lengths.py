@@ -15,7 +15,7 @@ env = {**os.environ, "ELMER_HOME": str(home), "OMP_NUM_THREADS": "1"}
 
 
 def run(name, *args):
-    r = subprocess.run([str(home / "bin" / (name + exe)), *args], cwd=work, env=env, capture_output=True, text=True,
+    r = subprocess.run([str(home / "bin" / (name + exe)), *args], cwd=work, env=env, capture_output=True, text=True, errors="replace",
                        stdin=subprocess.DEVNULL, timeout=120)
     return r.returncode, r.stdout + r.stderr
 
