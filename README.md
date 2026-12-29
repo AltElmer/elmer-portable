@@ -29,7 +29,7 @@ Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolv
 
 Up to v26.2.1-4 the archives were built from the unmodified source. Since v26.2.1-5 the build applies the files in [`patches/`](patches), which are also in each archive under `share/elmersolver/patches`:
 
-- **`matc-long-expressions`**: MATC copied an expression into a buffer of 4096 characters without checking its length. The end of a longer one was cut off without a message, so ElmerSolver could finish with a wrong solution, or it crashed. It is now refused with its length. The `matc` program also ends when its input does.
+- **`matc-long-expressions`**: MATC copied an expression into a buffer of 4096 characters without checking its length. The end of a longer one was cut off without a message, so ElmerSolver could finish with a wrong solution, or it crashed. It is now refused with its length. Error messages of any length fit too, ElmerSolver no longer exits with 0 after an error in an expression, and the `matc` program ends when its input does.
 - **`elmergrid-long-names`**: names of bodies and boundaries of more than 50 characters overwrote other memory in ElmerGrid. They now fit up to the longest line that it reads.
 
 ## Hardware and vendor neutral

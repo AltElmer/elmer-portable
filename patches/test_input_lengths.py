@@ -15,7 +15,7 @@ env = {**os.environ, "ELMER_HOME": str(home), "OMP_NUM_THREADS": "1"}
 
 
 def run(name, *args):
-    r = subprocess.run([str(home / "bin" / (name + exe)), *args], cwd=work, env=env, capture_output=True, text=True, errors="replace",
+    r = subprocess.run([str(home / "bin" / (name + exe)), *args], cwd=work, env=env, capture_output=True, encoding="utf-8",
                        stdin=subprocess.DEVNULL, timeout=120)
     return r.returncode, r.stdout + r.stderr
 
@@ -115,8 +115,13 @@ longest = heat("1+tx" + "+0" * 2043 + "+5*tx")                  # 4095 character
 assert longest[2] == short[2], (longest[2], short[2], longest[1][-800:])
 for zeros in (2044, 2046, 16000):
     code, log, value = heat("1+tx" + "+0" * zeros + "+5*tx")
-    assert value is None and "is too long, the limit is 4095" in log, (zeros, code, value, log[-800:])
+    assert code != 0 and value is None and "is too long, the limit is 4095" in log, (zeros, code, value, log[-800:])
 print("ok: ElmerSolver calculates with 4095 characters and refuses more")
+
+for n in (10, 600, 3000):                                       # an error message had room for 512 characters
+    code, log, value = heat("1+" + "a" * n)
+    assert code != 0 and value is None and f"Undeclared identifier: [{'a' * n}]." in log, (n, code, value, log[-800:])
+print("ok: ElmerSolver names what it does not know, and does not report success")
 
 code, log = run("matc")
 assert code == 0, log[-300:]

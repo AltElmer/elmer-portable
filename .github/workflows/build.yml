@@ -501,7 +501,8 @@ jobs:
             echo "(https://github.com/Foadsf/binspec). They are in patches/ and in each archive."
             echo
             echo "- MATC expressions of more than 4095 characters are refused. Before, the end was cut off without a message, so"
-            echo "  ElmerSolver could finish with a wrong solution, or it crashed."
+            echo "  ElmerSolver could finish with a wrong solution, or it crashed. After an error in an expression ElmerSolver"
+            echo "  exits with 1; it was 0. A long name in an error message no longer overwrites other memory."
             echo "- ElmerGrid keeps names of more than 50 characters. Before, they overwrote other memory and could crash it."
             echo
             echo "The added solver module is unchanged since v26.2.1-3."
