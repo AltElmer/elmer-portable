@@ -119,8 +119,9 @@ for zeros in (2044, 2046, 16000):
 print("ok: ElmerSolver calculates with 4095 characters and refuses more")
 
 for n in (10, 600, 3000):                                       # an error message had room for 512 characters
-    code, log, value = heat("1+" + "a" * n)
-    assert code != 0 and value is None and f"Undeclared identifier: [{'a' * n}]." in log, (n, code, value, log[-800:])
+    code, log, value = heat("1+" + "a" * n)                     # ElmerSolver takes results of up to 2047 from MATC
+    message = f"Undeclared identifier: [{'a' * n}]." if n < 2000 else "MATC result too long"
+    assert code == 1 and value is None and message in log, (n, code, value, log[-800:])
 print("ok: ElmerSolver names what it does not know, and does not report success")
 
 code, log = run("matc")
