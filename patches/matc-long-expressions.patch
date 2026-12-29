@@ -1,0 +1,30 @@
+diff --git a/matc/src/main.c b/matc/src/main.c
+index fd5c1cc..461d3d1 100644
+--- a/matc/src/main.c
++++ b/matc/src/main.c
+@@ -66,7 +66,8 @@ int main( int argc, char **argv )
+ 
+ #else
+       ioptr = fgets( strt,  2000 , stdin);
+-      str = strt;      
++      if ( !ioptr ) return 0;
++      str = strt;
+ #endif
+       
+ /* kludge to enable exit. */
+diff --git a/matc/src/parser.c b/matc/src/parser.c
+index cdd2bf0..8afe4a5 100644
+--- a/matc/src/parser.c
++++ b/matc/src/parser.c
+@@ -1423,6 +1423,11 @@ VARIABLE *doit(char *line)
+   CLAUSE *ptr, *root;
+   VARIABLE *res;
+ 
++  /* buf and csymbol have a fixed size: a longer line would be cut off or overwrite other data */
++  if (strlen(line) >= sizeof(buf))
++  {
++    error("Expression of %d characters is too long, the limit is %d.\n", (int)strlen(line), (int)sizeof(buf) - 1);
++  }
+   str = buf;
+   strcpy( str, line );
+ 
