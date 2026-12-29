@@ -39,10 +39,15 @@ jobs:
           - target: linux-arm64
             os: ubuntu-22.04-arm
             linux: true
-          # compiled for macOS on Linux, see macos/setup.sh; serial for the same reason.  No Intel macOS build.
+          # compiled for macOS on Linux, see macos/setup.sh; serial for the same reason
           - target: macos-arm64
             os: ubuntu-24.04
             macos: true
+            arch: arm64
+          - target: macos-x86_64
+            os: ubuntu-24.04
+            macos: true
+            arch: x86_64
           # Serial on Windows: Microsoft MPI is a separate runtime a user would have to install.
           - target: windows-x86_64
             os: windows-2022
@@ -98,10 +103,10 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build
-          bash self/macos/setup.sh tools
+          bash self/macos/setup.sh tools ${{ matrix.arch }}
           . self/macos/TOOLS
-          { echo "MACOS_TOOLS=$PWD/tools"; echo "MACOS_MIN=$MACOS_MIN"
-            echo "FC=$(ls "$PWD"/tools/cross/bin/arm64-apple-darwin*-gfortran) -isysroot $PWD/tools/sysroot -mmacosx-version-min=$MACOS_MIN -L$PWD/tools/target/lib"
+          { echo "MACOS_TOOLS=$PWD/tools"; echo "MACOS_MIN=$MACOS_MIN"; echo "MACOS_ARCH=${{ matrix.arch }}"
+            echo "FC=$(ls "$PWD"/tools/cross/bin/${{ matrix.arch }}-apple-darwin*-gfortran) -isysroot $PWD/tools/sysroot -mmacosx-version-min=$MACOS_MIN -L$PWD/tools/target/lib"
           } >> "$GITHUB_ENV"
 
       - name: dependencies (windows)
@@ -117,7 +122,7 @@ jobs:
             mingw-w64-ucrt-x86_64-openblas
             mingw-w64-ucrt-x86_64-suitesparse
 
-      # No -march/-mcpu anywhere: the compilers' default targets (x86-64 baseline, armv8-a, Apple's arm64), so the
+      # No -march/-mcpu anywhere: the compilers' default targets (x86-64 baseline, armv8-a, Apple's arm64 and x86_64), so the
       # binaries run on any CPU of the architecture.  OpenBLAS picks CPU-specific kernels at run time.
       - name: configure and build (windows)
         if: matrix.mingw
@@ -253,7 +258,7 @@ jobs:
 
       - name: bundle the shared libraries, sign and check every file (macos)
         if: matrix.macos
-        run: python3 ../self/macos/bundle.py install "$MACOS_TOOLS" "$MACOS_MIN"
+        run: python3 ../self/macos/bundle.py install "$MACOS_TOOLS" "$MACOS_MIN" "$MACOS_ARCH"
 
       - name: nothing may be left unresolved
         if: '!matrix.macos'
@@ -446,7 +451,7 @@ jobs:
           for t in "${!runners[@]}"; do
             for r in ${runners[$t]}; do [ -f "verified/$t--$r" ] || { echo "::error::$t was not verified on $r"; exit 1; }; done
           done
-          for t in "${!runners[@]}" macos-arm64; do
+          for t in "${!runners[@]}" macos-arm64 macos-x86_64; do
             ls dist/*-"$t".tar.gz || { echo "::error::no $t archive"; exit 1; }
           done
       - name: what the Mac said
@@ -482,9 +487,9 @@ jobs:
             echo "Elmer FEM ${ELMER_VERSION}: portable, self-contained builds of the unmodified upstream release"
             echo "(https://github.com/ElmerCSC/elmerfem, tag ${ELMER_TAG}, commit ${ELMER_COMMIT})."
             echo
-            echo "New in v26.2.1-3: the added solver module ElementAssembly also does buckling, harmonic and transient analysis and"
-            echo "several static loads at once. The macOS archive is now built on Linux, for macOS 11 and newer, and is serial like the others"
-            echo "(up to v26.2.1-2 it also had Open MPI and bin/ElmerSolver_mpi). Elmer's source is unchanged since v26.2.1-1."
+            echo "New in v26.2.1-4: an archive for Intel Macs (macos-x86_64). Elmer's source is unchanged since v26.2.1-1, and the"
+            echo "added solver module since v26.2.1-3. The macOS archives are built on Linux and serial like the others (up to"
+            echo "v26.2.1-2 the Apple silicon one also had Open MPI and bin/ElmerSolver_mpi)."
             echo
             echo "ElementAssembly (from https://github.com/AltElmer/ElmerStudio, since v26.2.1-2) assembles and solves element matrices"
             echo "given in a file, with constraints between displacements."
@@ -495,6 +500,7 @@ jobs:
             echo
             echo "- Linux x86_64 and arm64: glibc 2.35 or newer (Ubuntu 22.04+), serial"
             echo "$MAC_NOTE"
+            echo "- macOS x86_64 (Intel): macOS 11 or newer, serial; built and its files checked on Linux, NOT run on a Mac; please report problems"
             echo "- Windows x86_64: serial (no MPI); also runs on Windows on ARM under emulation"
             echo
             echo "Not included: ElmerGUI, ElmerPost, ElmerIce. License: GPL-2.0-or-later / LGPL-2.1 (LICENSES_GPL.txt in each archive)."

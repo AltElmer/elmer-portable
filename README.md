@@ -13,6 +13,7 @@ Every [release](../../releases) has one archive per platform and a `SHA256SUMS` 
 | `elmerfem-<version>-linux-x86_64.tar.gz` | Linux x86-64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, RHEL 9 or later) |
 | `elmerfem-<version>-linux-arm64.tar.gz` | Linux arm64, same glibc floor |
 | `elmerfem-<version>-macos-arm64.tar.gz` | macOS 11 or newer on Apple silicon |
+| `elmerfem-<version>-macos-x86_64.tar.gz` | macOS 11 or newer on Intel Macs (since v26.2.1-4); never run on a Mac |
 | `elmerfem-<version>-windows-x86_64.tar.gz` | Windows 10/11 x64; Windows on ARM through x64 emulation |
 
 Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolver case.sif` and `bin/ElmerGrid`. Each folder carries a `BUILD-INFO.txt` naming the upstream commit and the build run.
@@ -35,19 +36,21 @@ Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolv
 
 The build fails, and nothing is published, if any of these fails:
 
-1. **Library resolution:** every executable, solver module and bundled library has to resolve to a file inside the archive or to the operating system itself. On Linux, no library may come from the build runner. For macOS, every file also has to be arm64, signed, and made for macOS 11.
+1. **Library resolution:** every executable, solver module and bundled library has to resolve to a file inside the archive or to the operating system itself. On Linux, no library may come from the build runner. For macOS, every file also has to be for the archive's processor (arm64 or x86_64), signed, and made for macOS 11.
 2. **Clean-machine solve:** the published archive is unpacked on fresh runners and solves Elmer's own `ComponentResistance` test (ElmerGrid mesh, StatCurrentSolve). It has to write `TEST.PASSED`. The runners are:
    - Ubuntu 22.04 and 24.04, x86-64 and arm64;
    - Windows x64, and Windows on ARM;
    - macOS arm64, if GitHub provides a runner within ten minutes. A failure there holds back the macOS archive. Without a runner it is published, and the release notes say that it has not run on a Mac.
+
+   The Intel macOS archive is not run at all: its files are checked on Linux, and the release notes say so.
 3. **Added module:** `ElementAssembly` has to reproduce exact static, modal, buckling, harmonic and transient answers on the same runners.
 4. **Baseline CPU:** the same solves again on the baseline x86-64 CPU under QEMU.
 
 ## macOS without a Mac
 
-GitHub's macOS runners are scarce and often cancelled, so the macOS archive is compiled on Linux ([`macos/`](macos)), without a Mac and without Apple's SDK:
+GitHub's macOS runners are scarce and often cancelled, so the macOS archives are compiled on Linux ([`macos/`](macos)), without a Mac and without Apple's SDK:
 
-- **Fortran:** conda-forge's GCC for `arm64-apple-darwin`.
+- **Fortran:** conda-forge's GCC for `arm64-apple-darwin` and `x86_64-apple-darwin`.
 - **C and C++:** `zig cc`, which brings the headers and stubs of macOS's system library.
 - **Signing:** `rcodesign`, ad hoc. Apple silicon runs no unsigned code.
 
