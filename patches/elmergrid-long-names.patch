@@ -1,0 +1,13 @@
+diff --git a/elmergrid/src/egtypes.h b/elmergrid/src/egtypes.h
+index a167ff0..adf766b 100644
+--- a/elmergrid/src/egtypes.h
++++ b/elmergrid/src/egtypes.h
+@@ -10,7 +10,7 @@
+ #define MAXFILESIZE 600     /* maximum filenamesize for i/o files */
+ #define MAXLINESIZE 600     /* maximum length of line to be read */
+ #define LONGLINESIZE 1201  
+-#define MAXNAMESIZE 50      /* maximum size of the variablename */
++#define MAXNAMESIZE MAXLINESIZE /* maximum size of a name: names are read from lines without checking their length */
+ #define MAXPARAMS 30        /* maximum number of parameters */
+ #define MAXNODESD3 64       /* maximum number of 3D nodes */ 
+ #define MAXNODESD2 27       /* maximum number of 2D nodes */ 

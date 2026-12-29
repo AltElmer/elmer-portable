@@ -1,8 +1,8 @@
 name: Portable Elmer
 
 # Self-contained archives of the Elmer FEM solver (ElmerSolver, ElmerGrid and the solver modules) built from an
-# unmodified upstream release of https://github.com/ElmerCSC/elmerfem, pinned in ELMER_VERSION by tag and commit, plus
-# the solver modules in modules/, compiled against it.
+# upstream release of https://github.com/ElmerCSC/elmerfem, pinned in ELMER_VERSION by tag and commit, with the fixes in
+# patches/, plus the solver modules in modules/, compiled against it.
 #
 # Each archive carries every shared library it needs beyond the operating system, is relocatable, and is proven on
 # a clean machine before anything is published: unpacked on a fresh runner it has to solve one of Elmer's own tests and
@@ -84,6 +84,14 @@ jobs:
           echo "tag ${{ steps.pin.outputs.ELMER_TAG }} -> $tagged, checked out $head"
           [ "$tagged" = "${{ steps.pin.outputs.ELMER_COMMIT }}" ] && [ "$head" = "$tagged" ] \
             || { echo "::error::ELMER_VERSION does not match the upstream tag"; exit 1; }
+
+      # the Windows runner checks out with CRLF line ends
+      - name: the fixes in patches/
+        shell: bash
+        run: |
+          set -euo pipefail
+          for p in ../self/patches/*.patch; do git apply --ignore-whitespace --verbose "$p"; done
+          git diff --stat
 
       - name: dependencies (linux)
         if: matrix.linux
@@ -299,9 +307,11 @@ jobs:
           mkdir -p dist
           cp -r install "dist/$name"
           cp license_texts/LICENSES_GPL.txt "dist/$name/" 2>/dev/null || true
+          mkdir -p "dist/$name/share/elmersolver/patches" && cp ../self/patches/*.patch "dist/$name/share/elmersolver/patches/"
           cat > "dist/$name/BUILD-INFO.txt" <<EOF
           Elmer FEM ${{ steps.pin.outputs.ELMER_VERSION }}, portable build for ${{ matrix.target }}
-          Source: https://github.com/ElmerCSC/elmerfem, tag ${{ steps.pin.outputs.ELMER_TAG }}, commit ${{ steps.pin.outputs.ELMER_COMMIT }} (unmodified)
+          Source: https://github.com/ElmerCSC/elmerfem, tag ${{ steps.pin.outputs.ELMER_TAG }}, commit ${{ steps.pin.outputs.ELMER_COMMIT }}
+          Fixes: $(cd ../self/patches && ls *.patch | sed 's/\.patch//' | paste -sd' ' -) (in share/elmersolver/patches; from https://github.com/${GITHUB_REPOSITORY})
           Added: $(ls install/share/elmersolver/src | sed 's/\.F90//' | paste -sd' ' -) (source in share/elmersolver/src; from https://github.com/AltElmer/ElmerStudio)
           Built by: https://github.com/${GITHUB_REPOSITORY}, commit ${GITHUB_SHA}, run ${GITHUB_RUN_ID}, runner ${{ matrix.os }}
           Included: ElmerSolver, ElmerGrid, the solver modules and every shared library beyond the operating system
@@ -484,19 +494,25 @@ jobs:
           . ./ELMER_VERSION
           cd dist && sha256sum *.tar.gz | tee SHA256SUMS && cd ..
           {
-            echo "Elmer FEM ${ELMER_VERSION}: portable, self-contained builds of the unmodified upstream release"
+            echo "Elmer FEM ${ELMER_VERSION}: portable, self-contained builds of the upstream release"
             echo "(https://github.com/ElmerCSC/elmerfem, tag ${ELMER_TAG}, commit ${ELMER_COMMIT})."
             echo
-            echo "New in v26.2.1-4: an archive for Intel Macs (macos-x86_64). Elmer's source is unchanged since v26.2.1-1, and the"
-            echo "added solver module since v26.2.1-3. The macOS archives are built on Linux and serial like the others (up to"
-            echo "v26.2.1-2 the Apple silicon one also had Open MPI and bin/ElmerSolver_mpi)."
+            echo "New in v26.2.1-5: two fixes to Elmer's source, found by inspecting the released programs with binspec"
+            echo "(https://github.com/Foadsf/binspec). They are in patches/ and in each archive."
+            echo
+            echo "- MATC expressions of more than 4095 characters are refused. Before, the end was cut off without a message, so"
+            echo "  ElmerSolver could finish with a wrong solution, or it crashed. After an error in an expression ElmerSolver"
+            echo "  exits with 1; it was 0. A long name in an error message no longer overwrites other memory."
+            echo "- ElmerGrid keeps names of more than 50 characters. Before, they overwrote other memory and could crash it."
+            echo
+            echo "The added solver module is unchanged since v26.2.1-3."
             echo
             echo "ElementAssembly (from https://github.com/AltElmer/ElmerStudio, since v26.2.1-2) assembles and solves element matrices"
             echo "given in a file, with constraints between displacements."
             echo
             echo "ElmerSolver, ElmerGrid and the solver modules with every shared library they need beyond the operating system."
             echo "Unpack anywhere and run bin/ElmerSolver; set ELMER_HOME to the unpacked folder. The Linux and Windows archives solved Elmer's"
-            echo "ComponentResistance test and the added module's tests on clean runners before this release was made; for macOS see below."
+            echo "ComponentResistance test, the added module's tests and the tests of the fixes on clean runners before this release was made; for macOS see below."
             echo
             echo "- Linux x86_64 and arm64: glibc 2.35 or newer (Ubuntu 22.04+), serial"
             echo "$MAC_NOTE"

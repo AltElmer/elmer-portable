@@ -1,8 +1,8 @@
 # Portable Elmer FEM
 
-Self-contained builds of the [Elmer FEM](https://github.com/ElmerCSC/elmerfem) solver for Linux, macOS and Windows. Each is built from an **unmodified upstream release** and runs on a machine with nothing installed.
+Self-contained builds of the [Elmer FEM](https://github.com/ElmerCSC/elmerfem) solver for Linux, macOS and Windows. Each is built from an **upstream release with two small [fixes](patches)** and runs on a machine with nothing installed.
 
-Elmer's developers publish source releases. Their prebuilt binaries cover Windows only, and Linux users get distribution packages that install into the system. This repository holds no Elmer source, only the one module it adds. Its CI fetches the upstream release named in [`ELMER_VERSION`](ELMER_VERSION) (tag and commit, checked against each other), builds it, and copies in every shared library the binaries need. Before anything is published, it checks each archive on a clean machine.
+Elmer's developers publish source releases. Their prebuilt binaries cover Windows only, and Linux users get distribution packages that install into the system. This repository holds no Elmer source, only the fixes and the one module it adds. Its CI fetches the upstream release named in [`ELMER_VERSION`](ELMER_VERSION) (tag and commit, checked against each other), applies the fixes, builds it, and copies in every shared library the binaries need. Before anything is published, it checks each archive on a clean machine.
 
 ## Download
 
@@ -21,9 +21,16 @@ Unpack anywhere, set `ELMER_HOME` to the unpacked folder, and run `bin/ElmerSolv
 ## What is in an archive
 
 - ElmerSolver and ElmerGrid, the solver modules and MATC.
-- One added solver module, `ElementAssembly`, compiled from [`modules/`](modules) against the unmodified release (since v26.2.1-2). It assembles and solves element matrices given in a file, with constraints between displacements: static and modal analysis, and since v26.2.1-3 also buckling, harmonic and transient analysis. It comes from [Elmer Studio](https://github.com/AltElmer/ElmerStudio). Its source is in each archive under `share/elmersolver/src`.
+- One added solver module, `ElementAssembly`, compiled from [`modules/`](modules) against the release (since v26.2.1-2). It assembles and solves element matrices given in a file, with constraints between displacements: static and modal analysis, and since v26.2.1-3 also buckling, harmonic and transient analysis. It comes from [Elmer Studio](https://github.com/AltElmer/ElmerStudio). Its source is in each archive under `share/elmersolver/src`.
 - All builds are serial. Open MPI loads its plugins and help files from fixed system paths, so it cannot be bundled relocatably, and Microsoft MPI is a separate system runtime on Windows. The macOS archives up to v26.2.1-2 also had Open MPI and `bin/ElmerSolver_mpi`; use `bin/ElmerSolver`, as on the other platforms.
 - Not included: ElmerGUI, ElmerPost and ElmerIce.
+
+## Fixes to Elmer
+
+Up to v26.2.1-4 the archives were built from the unmodified source. Since v26.2.1-5 the build applies the files in [`patches/`](patches), which are also in each archive under `share/elmersolver/patches`:
+
+- **`matc-long-expressions`**: MATC copied an expression into a buffer of 4096 characters without checking its length. The end of a longer one was cut off without a message, so ElmerSolver could finish with a wrong solution, or it crashed. It is now refused with its length. Error messages of any length fit too, ElmerSolver no longer exits with 0 after an error in an expression, and the `matc` program ends when its input does.
+- **`elmergrid-long-names`**: names of bodies and boundaries of more than 50 characters overwrote other memory in ElmerGrid. They now fit up to the longest line that it reads.
 
 ## Hardware and vendor neutral
 
@@ -44,7 +51,8 @@ The build fails, and nothing is published, if any of these fails:
 
    The Intel macOS archive is not run at all: its files are checked on Linux, and the release notes say so.
 3. **Added module:** `ElementAssembly` has to reproduce exact static, modal, buckling, harmonic and transient answers on the same runners.
-4. **Baseline CPU:** the same solves again on the baseline x86-64 CPU under QEMU.
+4. **Fixes:** long names and expressions, just below and above the limit, on the same runners.
+5. **Baseline CPU:** the same solves again on the baseline x86-64 CPU under QEMU.
 
 ## macOS without a Mac
 
@@ -64,4 +72,4 @@ The versions are pinned in [`macos/TOOLS`](macos/TOOLS). The method comes from [
 
 ## License
 
-The archives contain Elmer FEM, licensed under GPL-2.0-or-later (ElmerSolver) and LGPL-2.1 (libraries); the licenses are in each archive as `LICENSES_GPL.txt`. The corresponding source is the upstream tag named in `BUILD-INFO.txt`; the added module (GPL-2.0-or-later) comes with its own source. The build scripts in this repository are GPL-3.0-or-later.
+The archives contain Elmer FEM, licensed under GPL-2.0-or-later (ElmerSolver) and LGPL-2.1 (libraries); the licenses are in each archive as `LICENSES_GPL.txt`. The corresponding source is the upstream tag named in `BUILD-INFO.txt`; the fixes and the added module (GPL-2.0-or-later) come with their own source. The build scripts in this repository are GPL-3.0-or-later.

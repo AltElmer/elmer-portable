@@ -1,0 +1,143 @@
+diff --git a/fem/src/Load.c b/fem/src/Load.c
+index cdf914c..c18593f 100644
+--- a/fem/src/Load.c
++++ b/fem/src/Load.c
+@@ -655,16 +655,17 @@ void STDCALLBULL FC_FUNC(matc_c,MATC) (char *cmd,int *cmdlen,char *result,*resle
+ 
+   if(slen >= *reslen) {
+     fprintf( stderr, "MATC result too long %d %d\n", *len, *reslen );
+-    exit(0);
++    exit(1);
+   } else if (slen>0) {
+     *reslen = slen;
+     strncpy(result, (const char*)ptr, slen);
+ 
+     if ( strncmp(result, "MATC ERROR:",11)==0 || strncmp(result,"WARNING:",8)==0 ) {
+       if (start==0) {
+-          fprintf( stderr, "Solver input file error: %s\n", result );
++          /* result has no terminating zero */
++          fprintf( stderr, "Solver input file error: %.*s\n", slen, result );
+           fprintf( stderr, "...offending input line: %s\n", ccmd );
+-          exit(0);
++          exit(1);
+       } else {
+         result[0]=' ';
+         *reslen = 0;
+diff --git a/matc/src/elmer/matc.h b/matc/src/elmer/matc.h
+index 00ae80f..3a48f6f 100644
+--- a/matc/src/elmer/matc.h
++++ b/matc/src/elmer/matc.h
+@@ -425,24 +425,40 @@ static int math_out_count;
+ #endif
+ 
+ void mem_free_all(void);
++void PrintOut( char *format, ... );
+ 
+ 
+ #ifdef MODULE_MATC
+ static int math_out_allocated  = 0;
+ #pragma omp threadprivate (math_out_allocated)
++
++/* appends formatted text of any length to math_out_str */
++static void math_out_append( const char *format, va_list args )
++{
++    va_list again;
++    int n;
++
++    va_copy( again, args );
++    n = vsnprintf( NULL, 0, format, again );
++    va_end( again );
++    if ( n < 0 ) return;
++
++    if ( math_out_count+n+1 > math_out_allocated )
++    {
++        math_out_allocated = math_out_count+n+512;
++        math_out_str = (char *)realloc( math_out_str, math_out_allocated );
++    }
++    math_out_count += vsnprintf( &math_out_str[math_out_count], n+1, format, args );
++}
++
+ void error_matc( char *format, ... )
+ {
+     va_list args;
+ 
+     va_start( args, format );
+ #ifdef STRING_OUTPUT
+-    if ( math_out_count+512 > math_out_allocated )
+-    {
+-        math_out_allocated += 512;
+-        math_out_str = (char *)realloc( math_out_str, math_out_allocated );
+-    }
+-    math_out_count += sprintf( &math_out_str[math_out_count], "MATC ERROR: " );
+-    math_out_count += vsprintf( &math_out_str[math_out_count], format, args );
++    PrintOut( "MATC ERROR: " );
++    math_out_append( format, args );
+ #else
+     fprintf( math_err, "MATC ERROR: " );
+     vfprintf( math_err, format, args );
+@@ -460,12 +476,7 @@ void PrintOut( char *format, ... )
+ 
+     va_start( args, format );
+ #ifdef STRING_OUTPUT
+-    if ( math_out_count+512 > math_out_allocated )
+-    {
+-        math_out_allocated += 512;
+-        math_out_str = (char *)realloc( math_out_str, math_out_allocated );
+-    }
+-    math_out_count += vsprintf( &math_out_str[math_out_count], format, args );
++    math_out_append( format, args );
+ #else
+     vfprintf( math_out, format, args );
+ #endif
+diff --git a/matc/src/main.c b/matc/src/main.c
+index fd5c1cc..461d3d1 100644
+--- a/matc/src/main.c
++++ b/matc/src/main.c
+@@ -66,7 +66,8 @@ int main( int argc, char **argv )
+ 
+ #else
+       ioptr = fgets( strt,  2000 , stdin);
+-      str = strt;      
++      if ( !ioptr ) return 0;
++      str = strt;
+ #endif
+       
+ /* kludge to enable exit. */
+diff --git a/matc/src/parser.c b/matc/src/parser.c
+index cdd2bf0..8afe4a5 100644
+--- a/matc/src/parser.c
++++ b/matc/src/parser.c
+@@ -1423,6 +1423,11 @@ VARIABLE *doit(char *line)
+   CLAUSE *ptr, *root;
+   VARIABLE *res;
+ 
++  /* buf and csymbol have a fixed size: a longer line would be cut off or overwrite other data */
++  if (strlen(line) >= sizeof(buf))
++  {
++    error("Expression of %d characters is too long, the limit is %d.\n", (int)strlen(line), (int)sizeof(buf) - 1);
++  }
+   str = buf;
+   strcpy( str, line );
+ 
+diff --git a/matc/src/str.c b/matc/src/str.c
+index 9ed1c62..6845f24 100644
+--- a/matc/src/str.c
++++ b/matc/src/str.c
+@@ -73,7 +73,7 @@ VARIABLE *str_sprintf(VARIABLE *var)
+     {
+       str_p[i] = M(NEXT(var),0,i);
+     }
+-    sprintf(str_pstr, fmt,
++    snprintf(str_pstr, STR_MAXLEN, fmt,
+             str_p[0],  str_p[1],  str_p[2],  str_p[3],  str_p[4],  str_p[5],
+             str_p[6],  str_p[7],  str_p[8],  str_p[9],  str_p[10], str_p[11],
+             str_p[12], str_p[13], str_p[14], str_p[15], str_p[16], str_p[17],
+@@ -82,7 +82,7 @@ VARIABLE *str_sprintf(VARIABLE *var)
+   }
+   else
+   {
+-    sprintf(str_pstr, fmt, NULL);
++    snprintf(str_pstr, STR_MAXLEN, fmt, NULL);
+   }
+ 
+   FREEMEM(fmt);

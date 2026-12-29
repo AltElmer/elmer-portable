@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Unpacks an archive and solves with it, on a machine that did not build it:  verify.sh <folder with the .tar.gz> <Elmer's ComponentResistance test>
-# One of Elmer's own tests (StatCurrentSolve, a Fortran module loaded at run time), then the added modules' tests.
+# One of Elmer's own tests (StatCurrentSolve, a Fortran module loaded at run time), then the added modules' tests and the test of the patches.
 set -euo pipefail
 self=$(cd "$(dirname "$0")" && pwd)
 archive=$(ls "$1"/*.tar.gz)
@@ -22,3 +22,4 @@ cp -r "$2" case
 echo "ok: solved ComponentResistance on $(uname -sm)"
 for py in /usr/bin/python3 python3 python; do "$py" -c "" 2>/dev/null && break; done
 "$py" "$self/modules/test_ElementAssembly.py" "$d" work-modules
+"$py" "$self/patches/test_input_lengths.py" "$d" work-lengths
