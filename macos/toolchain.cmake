@@ -1,9 +1,9 @@
-# CMake toolchain: macOS arm64 on Linux, with the tools of setup.sh in $ENV{MACOS_TOOLS}
+# CMake toolchain: macOS on Linux, with the tools of setup.sh in $ENV{MACOS_TOOLS} for the processor $ENV{MACOS_ARCH}
 set(CMAKE_SYSTEM_NAME Darwin)
 set(CMAKE_SYSTEM_VERSION 20.0.0)
-set(CMAKE_SYSTEM_PROCESSOR arm64)
+set(CMAKE_SYSTEM_PROCESSOR $ENV{MACOS_ARCH})
 set(_top $ENV{MACOS_TOOLS})
-file(GLOB _fc ${_top}/cross/bin/arm64-apple-darwin*-gfortran)
+file(GLOB _fc ${_top}/cross/bin/$ENV{MACOS_ARCH}-apple-darwin*-gfortran)
 string(REGEX REPLACE "gfortran$" "" _pre "${_fc}")
 set(CMAKE_C_COMPILER ${_top}/bin/zig-cc)
 set(CMAKE_CXX_COMPILER ${_top}/bin/zig-c++)
